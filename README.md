@@ -645,6 +645,15 @@ All projects:
   is written to `$CONTINUATION_LINK_DIR` (else `$XDG_RUNTIME_DIR/continuation-link`) and shown once on
   the next prompt, under the same directory and symlink checks as session tags. `SESSIONEER_BIN` picks
   the binary. It never blocks a prompt. Test: `tests/test_continuation_link_hook.py`.
+- **Parent notify** (`hooks/parent-notify.py`, Stop and PermissionRequest, last in each list): in a
+  session Sessioneer spawned (`SESSIONEER_SELF` set) it runs `sessioneer --child-report turn_end` with
+  the turn's status line (rule 1226) from `last_assistant_message`, or `--child-report blocked` with the
+  pending question or tool call, as `--detail` (newlines removed, 300 characters). Sessioneer's push-check
+  tick turns the report into an "Automatic notice from Sessioneer" message to the parent session
+  (Sessioneer `docs/cli.md`, "Automatic notices to the parent"). It needs a Sessioneer with
+  `--child-report`: an older CLI reads the arguments as a launch prompt. `SESSIONEER_BIN` picks the
+  binary. It prints nothing, times out after 5 seconds and always exits 0. Test:
+  `tests/test_parent_notify_hook.py`.
 - **Context budget** (`hooks/context-budget.sh`, UserPromptSubmit): reads its numbers from
   `ai/skills/session-flow/thresholds.conf` (the single thresholds file of the `session-flow` skill; the
   `CLAUDE_CTX_BUDGET`, `CLAUDE_CTX_IDLE_MIN` and `CLAUDE_CTX_IDLE_FLOOR` variables override it). Over

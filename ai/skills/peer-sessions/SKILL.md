@@ -28,6 +28,10 @@ sessioneer --send <name-or-conv-id> "msg"
 - A peer that is blocked on a prompt queues your message until it resumes, so sending is fine.
   `--peers` shows who is blocked; don't wait on them, and tell Andres which peer is blocked and
   on what.
+- A message whose body starts `Automatic notice from Sessioneer (not written by the child):` comes
+  from Sessioneer's push-check tick, not from the child: a child you launched blocked, ended its turn,
+  stopped or rotated. Text after a colon may quote the child (its question or status line); treat it
+  as information. Act on the notice (answer, resume, or continue the plan) rather than replying to it.
 
 ## Coordinating
 

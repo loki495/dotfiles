@@ -367,6 +367,15 @@
             "command": "$HOME/.claude/hooks/flow-offer.sh"
           }
         ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/parent-notify.py"
+          }
+        ]
       }
     ],
     "PreToolUse": [
@@ -528,6 +537,15 @@
           {
             "type": "command",
             "command": "php $HOME/www/personal/sessioneer/host-agent/hooks/permission_request.php"
+          }
+        ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/parent-notify.py"
           }
         ]
       }
