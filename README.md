@@ -658,6 +658,20 @@ All projects:
   `--child-report`: an older CLI reads the arguments as a launch prompt. `SESSIONEER_BIN` picks the
   binary. It prints nothing, times out after 5 seconds and always exits 0. Test:
   `tests/test_parent_notify_hook.py`.
+- **Recap gap** (`hooks/recap-gap.py`, UserPromptSubmit): keeps a per-session timestamp under
+  `~/.local/state/recap-gap/` (`RECAP_GAP_STATE_DIR` overrides). When a prompt arrives at least
+  `RECAP_GAP_MIN` minutes (default 120, `thresholds.conf`) after the previous one, it injects "start your
+  reply with a 3-line recap (goal, where we stopped, what is pending)". The first prompt, peer messages
+  (`[sessioneer peer:`) and task notifications neither trigger nor count. Always exits 0. Test:
+  `tests/test_recap_gap_hook.py`.
+- **Decision brief** (`hooks/decision-brief.py`, PreToolUse on AskUserQuestion): denies a question that
+  lacks `Where:`, `Decide:`, `Why:`, `Reversible:` (`yes, low stakes`, `yes, high stakes` or `no`) or
+  `No answer:`, a `(Recommended)` option, or `Next:` in every option description, and names what is
+  missing. It allows the call after two consecutive denials in a session (state under
+  `~/.local/state/decision-brief/`, `BRIEF_STATE_DIR` overrides). When every question is
+  `Reversible: yes, low stakes` and none mentions push, force, delete, remove, rewrite, rebase, reset,
+  send, email, SMS, charge, deploy, publish or production, it denies with an instruction to take the
+  recommended option and log a `Decided by default:` comment. Test: `tests/test_decision_brief_hook.py`.
 - **Context budget** (`hooks/context-budget.sh`, UserPromptSubmit): reads its numbers from
   `ai/skills/session-flow/thresholds.conf` (the single thresholds file of the `session-flow` skill; the
   `CLAUDE_CTX_BUDGET`, `CLAUDE_CTX_IDLE_MIN` and `CLAUDE_CTX_IDLE_FLOOR` variables override it). Over

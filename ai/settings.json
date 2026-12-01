@@ -389,6 +389,15 @@
         ]
       },
       {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/decision-brief.py"
+          }
+        ]
+      },
+      {
         "matcher": "mcp__dibs__todo_show|mcp__dibs__todo_claim_status",
         "hooks": [
           {
@@ -593,6 +602,15 @@
           {
             "type": "command",
             "command": "$HOME/.claude/hooks/dibs-block.py prompt"
+          }
+        ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/recap-gap.py"
           }
         ]
       },
