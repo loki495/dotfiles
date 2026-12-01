@@ -19,7 +19,7 @@ Work is built on **Dibs** (tasks, plans, bugs, knowledge) and **Sessioneer** (li
 sessions) so any session of any agent can continue another's work cold. Quota can run out mid-task,
 so records must always be good enough to continue from.
 
-- Track intent and claim before mutation [727]. Continue, park, rotate and clean up by the state
+- Track intent and claim before mutation; small edits need no task [727]. Continue, park, rotate and clean up by the state
   table in skill `session-flow` [728]; never end a session holding a claim or leaving a session you
   spawned idle and unarchived.
 - Every question, and every proposal to continue in a new session, goes through the agent's question

@@ -79,8 +79,8 @@ Used by ROTATE, `/rotate` and `/orchestrate`.
 - Plan with more steps: `--plan <id>`. The receiver is told to `todo_next` on the plan, claim the
   step it returns (agentName `<agent>:<session name>:<conversation id>`) and follow its work order,
   so the step carries every answer it needs; an answer it lacks goes into the step first.
-- Anything parked or half done: `--handoff <id>` for a temporary handoff task (`session-handoff`
-  owns the template and the body). The receiver reads it, claims it, re-verifies its state with
+- Anything parked or half done: `--handoff <id>` for the task that carries the handoff (`session-handoff`
+  owns where it goes and the template). The receiver reads it, claims it, re-verifies its state with
   commands, and checks that the source's claims are free before working.
 - Small work with nothing to carry: `--prompt "<text>"`, one self-contained prompt with goal, repo,
   branch, decisions, files, commands, out of scope.

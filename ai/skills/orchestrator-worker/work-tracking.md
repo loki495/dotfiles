@@ -7,12 +7,27 @@ agents without hooks use MCP/CLI and verify the resulting claims and completion 
 ## Intent, scope, claims and recovery
 
 A persistent mutation changes lasting files, Git state, databases, services or external state.
-Scratch-only writes do not count. Read-only work, research and investigation need no task, however
-long; when the result will matter long term, save just that result as a lesson, research or decision
-record. Substantial work that makes persistent changes still requires tracking. Before related work,
-find or create the fitting task and claim it. Use temporary tasks for bounded ad hoc work and
-durable plans with steps for multi-phase/cross-session work. Record goal, exact next step, workdir, branch and conversation id
-before the first mutation. A private in-session todo list is not a claim or recovery record.
+Scratch-only writes do not count. Substantial work that makes persistent changes requires tracking:
+find the fitting task and claim it before the first mutation, and record goal, exact next step,
+workdir, branch and conversation id. A private in-session todo list is not a claim or recovery record.
+
+## What needs a task
+
+Only the overall goal or job gets a task, and only when it is significant: another session would
+need a record to continue it, or someone will want to find it later.
+
+| Work | Record |
+|---|---|
+| Typo, config value, or several small edits for one request | none (`[work none \| ... \| ...]`) |
+| A change whose only lasting record is how a subsystem now works | none, plus an atlas hint |
+| Read-only work, research, investigation, however long | none; save a lasting result as a lesson, research or decision record |
+| Persona step, review, draft or note for work that has a task | a comment on that task |
+| Handoff | a comment on the claimed task (skill `session-handoff`) |
+| Follow-on work inside a claimed or related task | that task; claim it |
+| A significant feature, fix or job with no related record | one task, or a plan when it has several steps |
+
+Before `[work new ...]`, reuse the parent or active task: check the claims you hold, then search.
+Create a temporary task for a review, draft or note only when no related record exists.
 
 Never edit alongside another process’s live claim (`isCurrentlyAlive: true`); coordinate or choose
 other work. Keep the capability token and heartbeat long work. Keep one editable checkpoint per
@@ -37,17 +52,19 @@ includes this identity, workdir and branch. Update claim identity when reassigni
 
 ## Work lines and actual claims
 
-Before related task work, output on its own line, outside code fences:
+Before related changes, output on its own line, outside code fences:
 
-    [work <id or new> | <description> | <type>]
+    [work <id, new or none> | <description> | <type>]
 
 Types are `code`, `tests`, `docs`, `git`, `db`, `live-site`, `dibs`, `infra`, `research`; combine
-them with `+`. With Claude hooks, an existing id is claimed or `new` creates and claims a temporary
-task. The hook delivers rules for those types and may deny the first mutation while delivering
-new rules: check them and retry. Reads/searches remain allowed. A denied mutation without a claim
-asks for the declaration. Recovery after repeated denials, failure-open warnings or scratch/subagent
-exemptions do not authorize skipping tracking. A parent holds the task for bounded in-process
-workers; independent cross-tool/persona workers follow their assigned claim protocol.
+them with `+`. With Claude hooks, an existing id is claimed, `new` creates and claims a temporary
+task, and `none` allows changes with no task until your next user prompt. The hook delivers rules for
+those types and may deny the first mutation while delivering new rules: check them and retry.
+Reads/searches remain allowed. A mutation with no claim and no work line is denied twice, then let
+through with a warning; the hook never creates a task by itself. That fallback, failure-open warnings
+and scratch/subagent exemptions do not authorize skipping tracking that "What needs a task" requires.
+A parent holds the task for bounded in-process workers; independent cross-tool workers follow their
+assigned claim protocol.
 
 Without hooks, declarations alone do nothing: use MCP/CLI to find/create/claim and verify ownership.
 A prompt mentioning a task id alone is not proof of a claim. Follow late-delivered rules by checking
@@ -58,7 +75,8 @@ the triggering call and earlier work, then correcting anything missed.
 Update a finished or blocked plan step immediately: what changed, commit, next step, blocker and
 why. Maintain the canonical plan body through optimistic `todo_revise`; comments hold concise
 evidence/checkpoints, pass/fail and relevant errors, never raw logs. Put transient session state in
-one temporary handoff, not in durable plan bodies. A cold session must recover from the records.
+one handoff comment (`session-handoff`), not in durable plan bodies. A cold session must recover from
+the records.
 
 State belongs in existing fields, links and labels. Keep one living checkpoint per claim, edited
 in place. Completion evidence belongs in `todo_complete`’s closing note. Never file a task/comment
@@ -132,8 +150,8 @@ dependency; a replacement that can continue cold without it instead permits Safe
 Before Safe to archive or All planned work is done, complete/release claims, update records, clean
 test resources and archive the sessions this session spawned. Continue in a different session
 requires the `session-flow` ROTATE steps (ask, handoff, release, launch, archive). For unfinished
-work that is being parked, create one temporary task labelled `handoff` using the `session-handoff`
-body, give Andres its id, then release with what remains and the exact next step. Keep durable
+work that is being parked, write the handoff on the claimed task as `session-handoff` describes,
+give Andres its id, then release with what remains and the exact next step. Keep durable
 lessons/decisions on permanent records. Disclose work done unclaimed in closing evidence.
 
 Check `sessioneer --usage` before long work and periodically. Sessioneer archives a replaced

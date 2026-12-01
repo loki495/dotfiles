@@ -26,6 +26,8 @@ with open(path, 'r+') as f:
         f.seek(0); json.dump(db, f); f.truncate(); f.flush()
     def fail(msg):
         save(); print(msg); sys.exit(1)
+    if os.environ.get('PROBE') and 'probe' not in db:  # the state file as the first Dibs call sees it
+        db['probe'] = open(os.environ['PROBE']).read() if os.path.exists(os.environ['PROBE']) else None
     if db.get('unreadable') and cmd == 'claims':
         save(); print('not json'); sys.exit(0)
     if cmd == 'claims':
@@ -35,8 +37,6 @@ with open(path, 'r+') as f:
         key = opts.get('idempotency-key')
         existing = db['keys'].get(key) if key else None
         task = existing or str(100 + len(set(db['issues']) | set(db['keys'].values())))
-        if os.environ.get('PROBE'):
-            db['probe'] = open(os.environ['PROBE']).read() if os.path.exists(os.environ['PROBE']) else None
         if not existing:
             db['issues'][task] = {'id': int(task), 'state': 'OPEN', 'body': opts.get('body', ''), 'revision': 1, 'temporary': '--temporary' in args or opts.get('temporary') == 'true'}
             if key: db['keys'][key] = task
@@ -92,9 +92,17 @@ class TrackingHookTest(unittest.TestCase):
         self.env = {**os.environ, 'DIBS_CLI': f'{sys.executable} {stub} {self.db}',
                     'DIBS_BLOCK_STATE_DIR': str(root / 'state'), 'DIBS_AGENT_PID': str(os.getpid()),
                     'DIBS_ATLAS_SYNC': 'off', 'SESSIONEER_SELF': 'tester',
-                    'XDG_RUNTIME_DIR': str(root / 'xdg')}
+                    'XDG_RUNTIME_DIR': str(root / 'xdg'), 'HOME': str(root / 'home'),
+                    'RULE_FILES': str(root / 'rules.md'), 'RULE_TRIGGERS': str(root / 'trig.json'),
+                    'RULE_STATE_DIR': str(root / 'rstate'), 'RULE_PRIVATE_KEYS': str(root / 'nokeys.json'),
+                    'LESSON_CACHE': str(root / 'lessons.json'), 'LESSON_REFRESH': 'off',
+                    'SESSIONEER_BIN': str(root / 'no-sessioneer')}
+        (root / 'rules.md').write_text('')
+        (root / 'trig.json').write_text('{}')
         (root / 'xdg').mkdir()
+        (root / 'home').mkdir()
         self.state = root / 'state'
+        self.transcript = root / 'transcript.jsonl'
 
     def dbs(self):
         return json.loads(self.db.read_text())
@@ -135,23 +143,30 @@ class TrackingHookTest(unittest.TestCase):
         inp = inp or {'file_path': str(self.repo / 'changed.txt')}
         return self.hook('guard', session_id=session, tool_name=tool, tool_input=inp, env=env)
 
-    def auto_edit(self, tool='Edit', session='sess-1', env=None, **inp):
-        """Contract 2: two denials without a claim, then the third mutating call opens the temporary task and is allowed."""
+    def undeclared_edit(self, tool='Edit', session='sess-1', env=None, **inp):
+        """Two denials without a claim or work line, then the third mutating call is let through."""
         for _ in range(2):
             self.assert_denied(self.mutate(tool, session, env, **inp))
         return self.mutate(tool, session, env, **inp)
 
-    def assert_allowed(self, out, task=None):
+    def assert_warned_allow(self, out):
         self.assertIsNotNone(out)
         event = out['hookSpecificOutput']
-        self.assertEqual(event['hookEventName'], 'PreToolUse')
-        self.assertEqual(event['permissionDecision'], 'allow')
-        if task:
-            self.assertIn(task, event['additionalContext'])
-            self.assertIn('Capability token for MCP calls on this claim', event['additionalContext'])
-            self.assertIn('tok' + task, event['additionalContext'])
-        self.assertIn('breadcrumb', event['additionalContext'].lower())
-        return event['additionalContext']
+        self.assertEqual((event['hookEventName'], event['permissionDecision']), ('PreToolUse', 'allow'))
+        self.assertIn('Dibs', out['systemMessage'])
+        self.assertTrue(event['additionalContext'].strip())
+        self.assertNotIn('Capability token', event['additionalContext'])
+
+    def assert_nothing_written(self):
+        for command in ('create', 'claim', 'comment', 'complete'):
+            self.assertEqual(self.calls(command), [], command)
+
+    def declare(self, line):
+        """An edit made in a turn that carries this work line."""
+        entries = ({'type': 'text', 'text': line}, {'type': 'tool_use', 'id': 'toolu_1', 'name': 'Edit', 'input': {}})
+        self.transcript.write_text(''.join(json.dumps({'type': 'assistant', 'message': {'content': [e]}}) + '\n'
+                                           for e in entries))
+        return self.edit(transcript_path=str(self.transcript), tool_use_id='toolu_1')
 
     def state_file(self, session='sess-1'):
         return self.state / f'{session}.json'
@@ -163,7 +178,7 @@ class TrackingHookTest(unittest.TestCase):
         """Not denied and not allowed: nothing printed."""
         self.assertIsNone(out)
 
-    # --- contract 2: a change without a claim or work line is denied twice, then auto-tracked with a warning ---
+    # --- contract 5: a change without a claim or work line is denied twice, then let through with a warning ---
 
     def test_first_edit_without_claim_or_work_line_is_denied_and_creates_nothing(self):
         self.hook('prompt', prompt='Fix the parser and run its focused tests')
@@ -173,41 +188,33 @@ class TrackingHookTest(unittest.TestCase):
         self.assertEqual(self.calls('claim'), [])
         self.assertEqual(self.dbs()['claims'], {})
 
-    def test_third_edit_after_two_denials_allows_creates_claims_and_records_breadcrumb(self):
+    def test_third_edit_after_two_denials_warns_creates_nothing_and_records_breadcrumb(self):
         prompt = 'Fix the parser and run its focused tests'
         self.hook('prompt', prompt=prompt)
-        out = self.auto_edit()
-        self.assert_allowed(out, '100')
-        self.assertIn('Dibs', out['systemMessage'])
-        self.assertEqual(self.calls('create')[0][0], 'create')
-        self.assertTrue(any(a.startswith('--title=Auto-tracked:') or 'Auto-tracked:' in a for a in self.calls('create')[0]))
-        db = self.dbs()
-        self.assertEqual(len(db['issues']), 1)
-        self.assertTrue(db['issues']['100']['temporary'])
-        self.assertEqual(len(self.calls('create')), 1)
-        self.assertEqual(len(self.calls('claim')), 1)
-        self.assertIn('100', db['claims'])
+        self.assert_warned_allow(self.undeclared_edit())
+        self.assert_nothing_written()
+        self.assertEqual((self.dbs()['issues'], self.dbs()['claims']), ({}, {}))
         b = self.breadcrumb()
         self.assertEqual((b['prompt'], b['cwd'], b['branch'], b['pid']), (prompt, str(self.repo), 'tracking-test', os.getpid()))
         self.assertIsInstance(b['ts'], int)
         self.assertLess(abs(b['ts'] - time.time()), 60)
 
     def test_breadcrumb_without_recorded_prompt(self):
-        self.assert_allowed(self.auto_edit())
+        self.assert_warned_allow(self.undeclared_edit())
         self.assertEqual(self.breadcrumb()['prompt'], '(no prompt recorded)')
 
     def test_breadcrumb_is_written_before_any_dibs_call(self):
         self.hook('prompt', prompt='Probe ordering')
-        self.assert_allowed(self.auto_edit(env={'PROBE': str(self.state_file())}))
+        self.assert_denied(self.mutate(env={'PROBE': str(self.state_file())}))
         probe = self.dbs()['probe']
         self.assertIsNotNone(probe)
         self.assertIn('Probe ordering', probe)
 
-    def test_second_mutating_call_in_session_does_not_create_again(self):
-        self.assert_allowed(self.auto_edit())
-        self.assert_never_denied(self.edit())
-        self.bash('touch f', session='sess-1')
-        self.assertEqual(len(self.calls('create')), 1)
+    def test_later_mutating_calls_pass_silently_and_create_nothing(self):
+        self.assert_warned_allow(self.undeclared_edit())
+        self.settle(self.edit())
+        self.settle(self.bash('touch f', session='sess-1'))
+        self.assert_nothing_written()
 
     def test_existing_live_claim_avoids_creation_and_output(self):
         self.update_db(claims={'5': {'token': 'external', 'agent': 'claude:tester:sess-1'}},
@@ -232,57 +239,37 @@ class TrackingHookTest(unittest.TestCase):
         self.assertEqual(self.calls('claim'), [])
         self.assertNotIn('unknown-mcp-token', json.dumps(db['log']))
 
-    def test_lost_create_response_retries_same_key_without_duplicate(self):
-        self.hook('prompt', prompt='Repair the parser after a lost response')
-        self.update_db(lose_create_response_once=True)
-        for _ in range(2):
-            self.assert_denied(self.edit())
-        self.assert_never_denied(self.edit())
-        self.assertEqual(len(self.dbs()['issues']), 1)
-        self.assert_never_denied(self.edit())
-        calls = self.calls('create')
-        self.assertEqual(len(calls), 2)
-        keys = [next(a for a in c if a.startswith('--idempotency-key=')) for c in calls]
-        self.assertEqual(keys[0], keys[1])
-        self.assertEqual(len(self.dbs()['issues']), 1)
-        self.assertEqual(len(self.dbs()['claims']), 1)
-
-    def test_completed_auto_task_is_replaced(self):
-        self.hook('prompt', prompt='Finish the first task')
-        self.assert_allowed(self.auto_edit(), '100')
+    def test_after_a_claim_ends_changes_are_denied_again_and_nothing_is_created(self):
+        self.update_db(claims={'5': {'token': 'external', 'agent': 'claude:tester:sess-1'}},
+                       issues={'5': {'id': 5, 'state': 'OPEN', 'revision': 1, 'body': ''}})
+        self.settle(self.edit())
         self.update_db(issues={}, claims={})
         self.hook('prompt', prompt='Start a different second task')
-        self.assert_allowed(self.auto_edit())
-        self.assertEqual(len(self.dbs()['claims']), 1)
-        self.assertEqual(len(self.calls('create')), 2)
+        self.assert_warned_allow(self.undeclared_edit())
+        self.assert_nothing_written()
 
-    def test_stale_local_token_does_not_bypass_or_duplicate_task(self):
-        self.assert_allowed(self.auto_edit())
+    def test_stale_local_token_does_not_bypass_the_guard(self):
+        self.update_db(issues={'5': {'id': 5, 'state': 'OPEN', 'revision': 1, 'body': ''}})
+        self.hook('prompt', prompt='Work on dibs 5')
+        self.settle(self.edit())
         self.update_db(claims={})
-        self.assert_never_denied(self.auto_edit())
-        self.assertEqual(len(self.dbs()['issues']), 1)
-        self.assertEqual(len(self.dbs()['claims']), 1)
+        self.assert_warned_allow(self.undeclared_edit())
+        self.assertEqual(len(self.calls('claim')), 1)
+        self.assertEqual((self.calls('create'), self.dbs()['claims']), ([], {}))
 
-    def test_deleted_task_detection_does_not_depend_on_cli_wording(self):
-        self.assert_allowed(self.auto_edit())
-        self.update_db(issues={}, claims={}, show_error='Record gone (code 7)')
-        self.assert_allowed(self.auto_edit())
-        self.assertEqual(len(self.calls('create')), 2)
-
-    def test_concurrent_first_edits_create_only_one_task_and_claim(self):
+    def test_concurrent_edits_after_two_denials_pass_with_one_warning_and_create_nothing(self):
         self.hook('prompt', prompt='Fix concurrency')
         for _ in range(2):
             self.assert_denied(self.edit())
         with ThreadPoolExecutor(max_workers=2) as pool:
             outputs = list(pool.map(lambda _: self.edit(), range(2)))
-        for out in outputs:
-            self.assert_never_denied(out)
-        self.assertEqual(len(self.dbs()['issues']), 1)
-        self.assertEqual(len(self.dbs()['claims']), 1)
+        self.assertEqual(outputs.count(None), 1, outputs)
+        self.assert_warned_allow(next(o for o in outputs if o))
+        self.assert_nothing_written()
 
     def test_checkpoint_and_heartbeat_refresh_one_comment_and_leave_task_open(self):
         self.hook('prompt', prompt='Implement recovery')
-        self.assert_allowed(self.auto_edit())
+        self.assertIsNotNone(self.declare('[work new | Implement recovery | research]'))
         self.hook('stop', last_assistant_message='```dibs\nnote 100: Parser fixed; next run tests\n```')
         self.assertIn('Parser fixed', self.dbs()['comments']['1']['body'])
         self.hook('heartbeat', env={'DIBS_BLOCK_BEAT_SECONDS': '0'})
@@ -374,9 +361,10 @@ class TrackingHookTest(unittest.TestCase):
                 self.assert_denied(self.mutate(tool, session=f'tool-{index}', file_path=str(self.repo / 'changed.txt')))
         self.assertEqual(self.calls('create'), [])
         for index, tool in enumerate(('Edit', 'Write', 'MultiEdit', 'NotebookEdit')):
-            with self.subTest(tool=tool, step='auto'):
-                self.assert_allowed(self.auto_edit(tool, session=f'tool2-{index}', file_path=str(self.repo / 'changed.txt')))
-        self.assertEqual(len(self.calls('create')), 4)
+            with self.subTest(tool=tool, step='third'):
+                self.assert_warned_allow(self.undeclared_edit(tool, session=f'tool2-{index}',
+                                                              file_path=str(self.repo / 'changed.txt')))
+        self.assert_nothing_written()
 
     def test_read_only_session_causes_no_create_and_no_state_needed(self):
         for command in ['git status', 'ls -la', 'cat f | wc -l', 'git log --oneline | head'] * 3:
@@ -431,12 +419,11 @@ class TrackingHookTest(unittest.TestCase):
     def test_recover_lists_dead_session_breadcrumbs_and_skips_the_rest(self):
         self.write_state('dead-sess', breadcrumb=self.crumb(self.dead_pid()), claims={})
         self.write_state('live-sess', breadcrumb=self.crumb(os.getpid(), prompt='LIVEPROMPT'), claims={})
-        self.write_state('auto-sess', breadcrumb=self.crumb(self.dead_pid(), prompt='AUTOPROMPT'), claims={}, auto={'task': '9'})
         self.write_state('claim-sess', breadcrumb=self.crumb(self.dead_pid(), prompt='CLAIMPROMPT'), claims={'5': {'token': 'x'}})
         context = self.hook('recover', hook_event_name='SessionStart')['hookSpecificOutput']['additionalContext']
         for value in ('dead-sess', '/work/orphan', 'feat-x', 'Half done refactor'):
             self.assertIn(value, context)
-        for value in ('live-sess', 'auto-sess', 'claim-sess', 'LIVEPROMPT', 'AUTOPROMPT', 'CLAIMPROMPT'):
+        for value in ('live-sess', 'claim-sess', 'LIVEPROMPT', 'CLAIMPROMPT'):
             self.assertNotIn(value, context)
 
     def test_recover_lists_breadcrumbs_when_dibs_offline(self):

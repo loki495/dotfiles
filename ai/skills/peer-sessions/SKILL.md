@@ -67,7 +67,7 @@ its id and time in the related Dibs task. Remove jobs no longer needed (`atrm`).
   PATH=/home/andres/.local/bin:/usr/local/bin:/usr/bin /home/andres/.local/bin/sessioneer --resume
   <conversation id> "<msg>" >> /tmp/at-<name>.log 2>&1' | at <time>`. Tested 2026-10-30: the message
   arrives as a prompt in the running session.
-- Later than that (cold cache, so resuming means a full re-read): file a temporary `handoff` task and
+- Later than that (cold cache, so resuming means a full re-read): write a handoff (skill `session-handoff`) and
   schedule a NEW session to pick it up: `env -i HOME=... PATH=... /home/andres/.local/bin/sessioneer
   --workdir <dir> --model sonnet --mode auto "Claim and do handoff #N"`.
 

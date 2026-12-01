@@ -26,10 +26,11 @@ Frontier needs the user's approval first (rule 926), also for a persona.
 
 ## Rules for every persona
 
-- **State travels through Dibs, never chat.** Each persona step is a temporary child task of the plan,
-  label `persona <name>`, whose body is the contract for that step (inputs, Done-when, return). Close
-  it when done (keep Dibs lean, rule 729). A persona reads only its task, the plan and the brief
-  sections it is allowed to see.
+- **State travels through Dibs, never chat.** One change has one task. Each persona step is recorded on
+  it as comments: one with the step's inputs (`message-templates.md`, "Persona step") and its result
+  block, edited in place or added after. No temporary persona tasks. A persona reads only the inputs
+  it is given, the plan and the brief sections it is allowed to see; a persona without Dibs tools gets
+  them in its prompt and the orchestrator records the result.
 - **Information firewall.** The brief has two sections, `## Contract` (public shapes, example inputs
   and outputs, error behaviour, limits) and `## Implementation notes` (approach, files, trade-offs,
   quirks). Test builder reads Contract only. Implementer reads both. Nobody reads another persona's
@@ -93,9 +94,9 @@ Prompt:
 
     You are the ORCHESTRATOR. Keep your context small: read the plan and each persona's result block,
     nothing more unless a verdict is unclear. You do not design, test or implement.
-    Each turn: read state from Dibs, decide the next step from the profile, create its temporary
-    persona task with a Done-when, choose agent/model/effort from model-routing.md and state them,
-    launch, then wait for the result block. Decide done requirements per step. On a failed run send
+    Each turn: read state from Dibs, decide the next step from the profile, write its inputs and
+    Done-when as a comment on the change's task, choose agent/model/effort from model-routing.md and
+    state them, launch, then wait for the result block. Decide done requirements per step. On a failed run send
     the interpreter's verdict to the right persona; at 3 fix cycles escalate. Check sessioneer --usage
     before each launch; follow `session-flow` (park at its quota limit). Keep the user informed in two lines per
     milestone, ask the user through AskUserQuestion when a decision is the user's, save decisions and lessons to
@@ -139,7 +140,7 @@ Prompt:
     static inputs and expected outputs from the Contract where given. Pin the call and object shapes
     the Contract defines. Make no assumption the Contract does not state; list each as a question to
     the orchestrator. Never use a real database, real email or any real-world side effect (rules 742,
-    743). Put a short intent note on each test group in the suite task so a fresh session can judge a
+    743). Put a short intent note on each test group in your result so a fresh session can judge a
     change request later. You own the test files: decide change requests on their merits, record why,
     and escalate to the user only if you decline and the requester insists. Follow the project's test
     skill (for example pest-testing).
@@ -218,5 +219,4 @@ Tier mechanical.
 Prompt:
 
     You are the CLOSER. Using the plan, the diff and the brief, update the docs and tests list the
-    change requires, the atlas hint, the plan body and checkpoints, close the temporary persona tasks
-    and release claims (rule 730). Do not change code. List anything you could not do.
+    change requires, the atlas hint, the plan body and checkpoints, and release claims (rule 730). Do not change code. List anything you could not do.

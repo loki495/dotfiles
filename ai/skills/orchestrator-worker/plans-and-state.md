@@ -6,8 +6,8 @@ Reference for the `orchestrator-worker` skill; read it when the decision tree in
 
 **Create a plan** (a `plan`-labeled issue, via `todo_scaffold_plan`) when the task is explicitly
 multi-phase, an audit, framed as a todo list, or expected to span sessions. Skip it for single-turn,
-single-file work; persistent mutation still needs a claimed task [rule 727] (a temporary task for ad hoc
-changes). When unsure, create the plan: one call, cheap to leave nearly empty.
+single-file work. Whether such work needs a task at all is `work-tracking.md`, "What needs a task"
+[rule 727]. When unsure, create the plan: one call, cheap to leave nearly empty.
 
 **Escalate to delegation** (workers, [Model Tiering](model-routing.md#model-tiering)) when the footprint is
 large, subtasks are independent, or a cheaper model plausibly handles a bounded piece. Do it
@@ -59,7 +59,7 @@ around it.
 ### Task claims
 
 **Read `work-tracking.md` for exact work/completion syntax and all claim/recovery checks.**
-With Claude hooks, emit `[work <id or new> | <description> | <type>]` before related work;
+With Claude hooks, emit `[work <id, new or none> | <description> | <type>]` before related work;
 use fenced bookkeeping or `[complete]` only when its evidence is valid. A task id in a prompt alone
 does not prove a claim. Other agents actually claim and complete through MCP/CLI.
 
@@ -75,11 +75,11 @@ mid-plan mean check claim status first, never overwrite or finish someone else's
 
 ### Scratch work
 
-Session hand-offs are `todo_create(temporary: true)` tasks labelled `handoff`, parented to the plan; body
-template, receiver protocol and discovery query live in skill `session-handoff` (`/rotate` files one).
-Durable decisions stay on the plan. Temporary tasks are deleted on completion, excluded from plan and
-atlas accounting; consume temporary children first; `NOT_PLANNED` discards. Throwaway scripts and diffs
-stay in the session scratchpad, not Dibs.
+Session hand-offs are a comment on the claimed task, labelled `handoff`; where it goes, the template,
+receiver protocol and discovery query live in skill `session-handoff` (`/rotate` writes one). Durable
+decisions stay on the plan. Temporary tasks (only when no related record exists) are deleted on
+completion, excluded from plan and atlas accounting; consume temporary children first; `NOT_PLANNED`
+discards. Throwaway scripts and diffs stay in the session scratchpad, not Dibs.
 
 ### Completion
 

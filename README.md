@@ -572,13 +572,15 @@ All projects:
   is safe; a refused line blocks the stop once with the reason. `DIBS_BLOCK_DRY_RUN=1` reports without
   writing; `DIBS_CLI` overrides the CLI (tests).
 - **Claim required** (`dibs-block.py guard`, PreToolUse on all tools): write
-  `[work <id or new> | <description> | <type>]` on its own line before related work.
+  `[work <id, new or none> | <description> | <type>]` on its own line before related changes.
   Types are `code`, `tests`, `docs`, `git`, `db`, `live-site`, `dibs`, `infra`, and
-  `research`, combined with `+`. The hook claims the task (or creates a temporary one),
-  delivers its rules, and includes the claim's capability token in the same context, so the
-  session can call `todo_complete`, `todo_release` and `todo_comment` on its own claim. A change with fresh rules is held once for review and retry;
-  an unclaimed change is denied twice, then tracked in a temporary task with a warning.
-  Reads, scratch paths, subagents, and Dibs outages pass through; heredoc bodies and code operators
+  `research`, combined with `+`. For an id or `new` the hook claims the task (`new` creates a
+  temporary one), delivers its rules, and includes the claim's capability token in the same context,
+  so the session can call `todo_complete`, `todo_release` and `todo_comment` on its own claim.
+  `none` is for small edits: it creates and claims nothing, delivers the rules and lessons, and allows
+  changes until the next user prompt. A change with fresh rules is held once for review and retry.
+  A change with no claim and no work line is denied twice, then allowed with a warning until the next
+  prompt; the hook never creates a task by itself. Reads, scratch paths, subagents, and Dibs outages pass through; heredoc bodies and code operators
   such as `->`, `=>` and `>=` are data, never redirects. Work lines inside code
   fences are ignored. For a read, a claim made outside the hook may still incur the bounded
   transcript wait; this avoids contacting Dibs for ordinary reads. Use `[complete <id> | sha=... tests="..." | notes]` to complete
@@ -590,7 +592,8 @@ All projects:
   15 minutes. Claims made through another client keep that client's token and renewal responsibility.
   State and capability tokens remain private, with locked and atomic state updates.
 - **Dropped-work recovery** (`dibs-block.py recover`, SessionStart): lists bounded numeric task ids
-  under the current workdir (and the breadcrumbs of dead sessions that never got a task), then asks the agent to inspect their normal trusted details before
+  under the current workdir (and the breadcrumbs of dead sessions that changed things with neither a
+  task nor a `none` line), then asks the agent to inspect their normal trusted details before
   resuming. It never runs or claims the listed work automatically, and does not put raw task titles
   into the session context. An unavailable Dibs service produces a visible warning.
 - **Stop gate** (`hooks/stop-gate.sh`, Stop): checks the last three non-empty lines
@@ -639,8 +642,9 @@ All projects:
   claim, and starts a detached worker that runs `sessioneer --replaces SOURCE --session <session_id>
   --json`. The source comes from, first match wins: `/takeover <agent> [profile] <id>` (or the takeover
   skill sentence), a `Source session: NAME [ID] (AGENT)` line, a `Session: <agent> <id>` line, and on the
-  first prompt only (marker `<session_id>.seen`) the `Session:` line of a Dibs handoff task or of a plan
-  comment (`DIBS_SHOW_CMD`). The worker retries every `CONTINUATION_LINK_RETRY_SECONDS` (3) up to
+  first prompt only (marker `<session_id>.seen`) the `Session:` line of a Dibs handoff (the newest
+  `Handoff:` comment on a task labelled `handoff`, else that task's body) or of a plan comment
+  (`DIBS_SHOW_CMD`). The worker retries every `CONTINUATION_LINK_RETRY_SECONDS` (3) up to
   `CONTINUATION_LINK_RETRY_LIMIT` (60 s) while Sessioneer does not know the session yet; another refusal
   is written to `$CONTINUATION_LINK_DIR` (else `$XDG_RUNTIME_DIR/continuation-link`) and shown once on
   the next prompt, under the same directory and symlink checks as session tags. `SESSIONEER_BIN` picks

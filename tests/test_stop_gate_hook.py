@@ -214,6 +214,13 @@ class StopGateTest(unittest.TestCase):
         self.assertIn('session-handoff', out['reason'])
         self.assertIn('todo_release', out['reason'])
 
+    def test_different_session_asks_for_a_handoff_comment_on_the_main_claimed_task(self):
+        reason = json.loads(self.held_run(OTHER).stdout)['reason']
+        for part in ('task 7', 'comment', 'main', 'label', 'handoff', 'session-handoff', 'Andres', ' id', 'todo_release'):
+            self.assertIn(part, reason)
+        self.assertLess(reason.index('comment'), reason.index('todo_release'))
+        self.assertNotIn('temporary', reason.lower())
+
     def spawned_run(self, line, sessions, claims='echo "[]"', **extra):
         reply = Path(self.tmp.name) / 'spawned.json'
         reply.write_text(json.dumps({'ok': True, 'sessions': sessions}))

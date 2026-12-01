@@ -1,5 +1,5 @@
 ---
-description: Closes a finished change: docs, atlas hint, plan and checkpoints, temporary persona tasks, claims. Does not change code.
+description: Closes a finished change: docs, atlas hint, plan and checkpoints, claims. Does not change code.
 mode: subagent
 ---
 

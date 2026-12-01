@@ -113,7 +113,7 @@ if [ "$active" = true ]; then
 fi
 steps=()
 if [ "$status" = 'Continue in a different session:' ]; then
-  [ "$count" -gt 0 ] && steps+=("file a handoff as one temporary task labelled handoff with the session-handoff skill, give Andres its id, then release with todo_release and a handoff")
+  [ "$count" -gt 0 ] && steps+=("write the handoff as a comment on the main claimed task and label that task handoff (session-handoff skill), give Andres its id, then release with todo_release")
 else
   [ "$count" -gt 0 ] && steps+=("output [complete <id> | sha=... tests=\"...\" | notes] or release with todo_release and a comment saying what is left")
 fi

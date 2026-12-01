@@ -308,14 +308,14 @@ class HandoffTest(HookTest):
         proc = self.run_hook('Take over from the handoff in Dibs task 12.')
         self.assertIn('conv-hand-1', self.context(proc))
         self.assertEqual(self.calls(), [self.replaces_argv('conv-hand-1')])
-        self.assertEqual(self.dibs_calls(), [['12']])
+        self.assertEqual(self.dibs_calls(), [['12', '--all-comments']])
 
     def test_short_handoff_form(self):
         self.assert_linked('Please continue from handoff 12 now.', 'conv-hand-1')
 
     def test_dibs_cmd_is_split_into_arguments(self):
         self.assert_linked('handoff 12', 'conv-hand-1', dibs_cmd=f'{self.dibs} --flag')
-        self.assertEqual(self.dibs_calls(), [['--flag', '12']])
+        self.assertEqual(self.dibs_calls(), [['--flag', '12', '--all-comments']])
 
     def test_a_task_without_the_handoff_label_is_no_match(self):
         self.dibs_config({12: task(12, ['bug'], self.BODY)})
@@ -327,7 +327,7 @@ class HandoffTest(HookTest):
 
     def test_an_unknown_task_is_no_match(self):
         self.assert_silent('handoff 404')
-        self.assertEqual(self.dibs_calls(), [['404']])
+        self.assertEqual(self.dibs_calls(), [['404', '--all-comments']])
 
     def test_not_the_first_prompt_makes_no_dibs_call(self):
         self.mark_seen()
@@ -362,6 +362,90 @@ class HandoffTest(HookTest):
 
     def linkdir_clear(self):
         subprocess.run(['rm', '-rf', str(self.linkdir)])
+
+
+class HandoffCommentTest(HookTest):
+    """A handoff task's source is the Session line of its newest `Handoff:` comment; the body is the fallback."""
+    BODY = 'Main task.\n\nSession: claude · conv-body-1 · /w/p · main'
+
+    def config(self, comments, body=BODY, labels=('handoff',)):
+        self.dibs_config({12: task(12, list(labels), body, comments)})
+
+    @staticmethod
+    def handoff(ident, source=None, first='Handoff: parser work'):
+        line = f'\nSession: claude · {source} · /w/p · main' if source else ''
+        return {'id': ident, 'body': f'{first}\nState: half done.{line}\nNext: finish.'}
+
+    def test_the_comment_beats_the_body(self):
+        self.config([self.handoff(90, 'conv-com-1')])
+        self.assert_linked('handoff 12', 'conv-com-1')
+        self.assertEqual(self.dibs_calls(), [['12', '--all-comments']])
+
+    def test_a_body_without_a_session_line_is_not_needed(self):
+        for body in ('No source recorded here.', ''):
+            with self.subTest(body=body):
+                subprocess.run(['rm', '-rf', str(self.linkdir), str(self.calls_file)])
+                self.config([self.handoff(90, 'conv-com-1')], body=body)
+                self.assert_linked('handoff 12', 'conv-com-1')
+
+    def test_the_highest_id_wins_whatever_the_order(self):
+        items = [self.handoff(9, 'conv-nine'), self.handoff(100, 'conv-hundred'), self.handoff(10, 'conv-ten')]
+        for order in (items, items[::-1], sorted(items, key=lambda c: c['id'])):
+            with self.subTest(order=[c['id'] for c in order]):
+                subprocess.run(['rm', '-rf', str(self.linkdir), str(self.calls_file)])
+                self.config(order)
+                self.assert_linked('handoff 12', 'conv-hundred')
+
+    def test_comments_not_starting_with_the_label_are_ignored(self):
+        others = [self.handoff(95, 'conv-note', first='Checkpoint'),
+                  self.handoff(96, 'conv-re', first='Re: Handoff: earlier'),
+                  self.handoff(97, 'conv-quote', first='> Handoff: quoted'),
+                  self.handoff(98, 'conv-later', first='Summary\nHandoff: on the second line'),
+                  {'id': 99, 'body': 'Session: claude conv-bare'}]
+        self.config([self.handoff(90, 'conv-com-1'), *others])
+        self.assert_linked('handoff 12', 'conv-com-1')
+
+    def test_a_newest_handoff_comment_without_a_session_line_gives_no_source(self):
+        for order in ([self.handoff(90, 'conv-com-1'), self.handoff(99)], [self.handoff(99), self.handoff(90, 'conv-com-1')]):
+            subprocess.run(['rm', '-rf', str(self.linkdir), str(self.calls_file)])
+            self.config(order)
+            self.assert_silent('handoff 12')
+
+    def test_without_a_qualifying_comment_the_body_is_used(self):
+        cases = {'none': [], 'other comment': [self.handoff(90, 'conv-note', first='Checkpoint')]}
+        for label, comments in cases.items():
+            with self.subTest(label):
+                subprocess.run(['rm', '-rf', str(self.linkdir), str(self.calls_file)])
+                self.config(comments)
+                self.assert_linked('handoff 12', 'conv-body-1')
+
+    def test_a_reply_without_comments_falls_back_to_the_body(self):
+        self.dibs_config({12: {'id': 12, 'labels': ['handoff'], 'body': self.BODY}})
+        self.assert_linked('handoff 12', 'conv-body-1')
+
+    def test_malformed_comment_items_are_skipped(self):
+        junk = [None, 'Handoff: text\nSession: claude conv-str', 7, {'id': 98}, {'id': 99, 'body': None},
+                {'id': 100, 'body': ['Handoff:']}]
+        self.config([*junk, self.handoff(90, 'conv-com-1'), *junk])
+        self.assert_linked('handoff 12', 'conv-com-1')
+
+    def test_no_session_line_anywhere_is_no_match(self):
+        self.config([self.handoff(90)], body='No source recorded here.')
+        self.assert_silent('handoff 12')
+
+    def test_without_the_label_comments_are_not_a_source(self):
+        self.config([self.handoff(90, 'conv-com-1')], labels=('bug',))
+        self.assert_silent('handoff 12')
+
+    def test_a_newest_comment_naming_the_own_session_is_ignored(self):
+        self.config([self.handoff(90, 'conv-com-1'), self.handoff(99, 'me-1')])
+        self.assert_silent('handoff 12')
+
+    def test_many_comments_with_a_large_body_are_read(self):
+        items = [self.handoff(i, f'conv-{i}') for i in range(1, 301)]
+        items.append({'id': 301, 'body': 'x' * 100000})
+        self.config(items)
+        self.assert_linked('handoff 12', 'conv-300')
 
 
 class PlanCommentTest(HookTest):

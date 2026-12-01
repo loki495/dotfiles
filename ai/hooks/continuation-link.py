@@ -141,14 +141,25 @@ def dibs_show(*args):
     return reply if proc.returncode == 0 and isinstance(reply, dict) else None
 
 
+def comment_items(task):
+    items = ((task or {}).get("comments") or {}).get("items")
+    if not isinstance(items, list):
+        return []
+    return [item for item in items if isinstance(item, dict) and isinstance(item.get("body"), str)]
+
+
 def handoff_source(prompt):
     match = re.search(r"\bhandoff\s+(?:in\s+Dibs\s+task\s+|task\s+)?#?(\d+)", prompt, re.I)
     if not match:
         return None
-    task = dibs_show(match.group(1))
-    if not task or "handoff" not in (task.get("labels") or []) or not isinstance(task.get("body"), str):
+    task = dibs_show(match.group(1), "--all-comments")
+    if not task or "handoff" not in (task.get("labels") or []):
         return None
-    return session_line(task["body"])
+    handoffs = [item for item in comment_items(task)
+                if item["body"].startswith("Handoff:") and isinstance(item.get("id"), int)]
+    if handoffs:
+        return session_line(max(handoffs, key=lambda item: item["id"])["body"])
+    return session_line(task["body"]) if isinstance(task.get("body"), str) else None
 
 
 def plan_source(prompt):
@@ -156,12 +167,8 @@ def plan_source(prompt):
     comment = re.search(r"\bcomment\s+#?(\d+)", prompt, re.I)
     if not plan or not comment:
         return None
-    task = dibs_show(plan.group(1), "--all-comments")
-    items = ((task or {}).get("comments") or {}).get("items")
-    if not isinstance(items, list):
-        return None
-    for item in items:
-        if isinstance(item, dict) and str(item.get("id")) == comment.group(1) and isinstance(item.get("body"), str):
+    for item in comment_items(dibs_show(plan.group(1), "--all-comments")):
+        if str(item.get("id")) == comment.group(1):
             return session_line(item["body"])
     return None
 

@@ -41,7 +41,7 @@ Self-contained, about 400 words (rule 926). Keep the existing `[WORKER session=.
 
 ## Persona step
 
-A persona step is a temporary child task of the plan, label `persona <name>`. Its body:
+A persona step is a comment on the change's task (never a task of its own). The comment starts with:
 
     Persona: <designer | test builder | implementer | runner | interpreter | reviewer | closer>
     Inputs: <brief sections it may read, test paths, diff, command>

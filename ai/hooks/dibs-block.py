@@ -4,11 +4,15 @@
   dibs-block.py stop       Stop (called from stop-gate.sh): apply the ```dibs block(s) in the final message.
   dibs-block.py prompt     UserPromptSubmit: claim tasks named as `dibs <id>`, report the last block's results.
   dibs-block.py heartbeat  PreToolUse: renew the claims this session made, at most every DIBS_BLOCK_BEAT_SECONDS.
-  dibs-block.py guard      PreToolUse: process work lines and require a claim for changes; after two denials,
-                           create a temporary fallback task. Subagents and Dibs outages pass through.
+  dibs-block.py guard      PreToolUse: process work lines and require a claim for changes. A `none` line allows
+                           changes with no task until the next prompt. With neither, two changes are denied and
+                           later ones pass with one warning. It creates a task only for a `new` line. Subagents
+                           and Dibs outages pass through.
   dibs-block.py checkpoint PreCompact/SessionEnd: renew leases and refresh the breadcrumb; never releases or completes.
   dibs-block.py recover    SessionStart: list dropped task ids under the working directory, and the breadcrumbs of dead
                            sessions that never got a task.
+
+Work line, on its own line outside code fences: [work <id|new|none> | <description> | <types>]
 
 Block lines (indented lines continue the previous one):
   claim <id>
@@ -186,13 +190,9 @@ class Session:
             self.warns.append(f'breadcrumb refresh failed ({type(e).__name__}: {str(e)[:100]}); Dibs may be offline')
 
     def ensure(self, held):
-        a = self.state.get('auto') or {}
         for issue in sorted(held - set(self.state['crumbs'])):
-            if issue == a.get('id'):
-                goal, key = a['goal'], a['key']
-            else:
-                goal = self.state.get('intent') or '(no prompt recorded)'
-                key = hashlib.sha256(f'{self.id}\next\n{issue}'.encode()).hexdigest()[:24]
+            goal = self.state.get('intent') or '(no prompt recorded)'
+            key = hashlib.sha256(f'{self.id}\next\n{issue}'.encode()).hexdigest()[:24]
             try:
                 self.register(issue, goal, key)
             except (Refused, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
@@ -205,51 +205,19 @@ class Session:
         self.put(issue, '', f'dibs-crumb:{key}')
         self.save()
 
-    def track(self):
-        held = self.held()
-        if held:
-            self.ensure(held)
-            return None
-        a = self.state.get('auto')
-        alive = False
-        if a:
-            try:
-                alive = cli('show', a['id']).get('state') == 'OPEN'
-            except Refused:
-                # a failing show is a deleted task only if the CLI still answers another call; an outage raises here
-                self.held()
-                self.state['crumbs'].pop(a['id'], None)
-                self.state.get('notes', {}).pop(a['id'], None)
-        if alive:
-            issue = a['id']
-            self.state['claims'].pop(issue, None)
-        else:
-            p = self.state.get('pending_create')
-            if not p:
-                goal = self.state.get('intent') or '(no prompt recorded)'
-                seq = a['seq'] + 1 if a else 0
-                key = hashlib.sha256(f'{self.id}\nauto\n{seq}\n{goal}'.encode()).hexdigest()[:24]
-                p = self.state['pending_create'] = {'seq': seq, 'goal': goal, 'key': key, 'cwd': self.cwd}
-                self.save()
-            extra = [f'--{k}={v}' for k in ('area', 'parent', 'group') if (v := os.environ.get(f'DIBS_TRACK_{k.upper()}'))]
-            r = cli('create', f'Auto-tracked: {p["goal"][:80]}', '--temporary', *extra, f'--idempotency-key=dibs-track:{p["key"]}',
-                    f'--body=Goal: {p["goal"]}\nWorkdir: {p["cwd"]}\nTemporary task opened by the dibs-block guard before the first '
-                    'persistent change. Place it under the correct project or parent, or close it if it is not real work.')
-            issue = str(r['id'])
-            self.state['auto'] = {'id': issue, 'seq': p['seq'], 'goal': p['goal'], 'key': p['key']}
-            self.state.pop('pending_create')
-            self.state.pop('intent', None)
-            self.save()
-        self.claim(issue)
+    def leave_breadcrumb(self):
+        """Saved before Dibs is contacted, so `recover` can report a session that dies without a task."""
+        if self.state.get('untracked'):
+            return
+        self.state.setdefault('breadcrumb', {'prompt': self.state.get('intent') or '(no prompt recorded)', 'cwd': self.cwd,
+            'branch': self.git('branch', '--show-current').stdout.strip(), 'ts': int(time.time()), 'pid': int(agent_pid())})
         self.save()
-        a = self.state['auto']
-        self.register(issue, a['goal'], a['key'])
-        place = '' if os.environ.get('DIBS_TRACK_PARENT') or os.environ.get('DIBS_TRACK_AREA') else (
-            ' Automatic creation could not infer the project: place it under the correct project or parent before continuing.')
-        token = self.state['claims'][issue]
-        return (f'Dibs task {issue} was opened and claimed for this session because a persistent change started without a claim; '
-                f'a breadcrumb is recorded.{place} Review it with todo_show {issue}. '
-                f'Capability token for MCP calls on this claim (todo_complete, todo_release, todo_comment): {token}')
+
+    def untrack(self):
+        self.state['untracked'] = True
+        # `undeclared` marks a change that already went through; a later `none` line must not hide it.
+        if not self.state.get('breadcrumb', {}).get('undeclared'):
+            self.state.pop('breadcrumb', None)
 
     def append(self, issue, section, text):
         self.require_held(issue)
@@ -549,7 +517,7 @@ def work_lines(entries):
             fence = fence_step(line, fence)
             if old is not None or fence is not None:
                 continue
-            m = re.fullmatch(r'\[work (\d+|new) \| (.+) \| ([a-z-]+(?:\+[a-z-]+)*)\]\s*', line)
+            m = re.fullmatch(r'\[work (\d+|new|none) \| (.+) \| ([a-z-]+(?:\+[a-z-]+)*)\]\s*', line)
             if m and all(t in RULES.TYPE_KEYS for t in m[3].split('+')):
                 result.append((index, *m.groups()))
     return result
@@ -591,51 +559,52 @@ def guard(data):
     try:
         with locked(data['session_id']):
             s = Session(data)
-            # Check live claims before waiting; an externally held claim is not in local state.
-            # Record the breadcrumb before contacting Dibs for a mutating call.
-            held_before = None
-            if mutation:
-                s.state.setdefault('breadcrumb', {'prompt': s.state.get('intent') or '(no prompt recorded)', 'cwd': s.cwd,
-                    'branch': s.git('branch', '--show-current').stdout.strip(), 'ts': int(time.time()), 'pid': int(agent_pid())})
-                s.save()
-                held_before = s.held()
-            entries = transcript_lines(data, not bool(held_before) if mutation else not bool(s.state['claims']))
-            lines = [x for x in work_lines(entries) if x[0] > s.state.get('work_index', 0)]
-            if not mutation and not lines:
-                return
-            if mutation or lines:
-                s.state.setdefault('breadcrumb', {'prompt': s.state.get('intent') or '(no prompt recorded)', 'cwd': s.cwd,
-                    'branch': s.git('branch', '--show-current').stdout.strip(), 'ts': int(time.time()), 'pid': int(agent_pid())})
-                s.save()
             try:
+                untracked = s.state.get('untracked')
+                # Check live claims before waiting; an externally held claim is not in local state.
+                held_before = None
+                if mutation and not untracked:
+                    s.leave_breadcrumb()
+                    held_before = s.held()
+                entries = transcript_lines(data, not bool(held_before) if mutation else not bool(s.state['claims']))
+                lines = [x for x in work_lines(entries) if x[0] > s.state.get('work_index', 0)
+                         and (x[1] != 'none' or x[0] > s.state.get('prompt_line', 0))]
+                if not lines and (untracked or not mutation):
+                    return
+                s.leave_breadcrumb()
                 held = held_before if held_before is not None else s.held()
-                notices, rule_texts, hold, claimed_types = [], [], False, []
+                notices, rule_texts, hold, line_types = [], [], False, []
                 for index, issue, description, types in lines:
-                    try:
-                        issue = process_work_claim(s, held, index, issue, description, types)
-                    except WorkRefused as e:
-                        # A healthy claims response distinguishes a semantic refusal from an outage.
-                        s.held()
-                        s.state['work_index'] = index
-                        s.save()
-                        s.warns.append(f'work line refused: {e}')
-                        continue
-                    token = s.state['claims'].get(issue)
-                    notices.append(f'Dibs task {issue} claimed for this session.' +
-                                   (f' Capability token for MCP calls on this claim (todo_complete, todo_release, todo_comment): {token}' if token else ''))
-                    claimed_types.extend(types.split('+'))
+                    if issue == 'none':
+                        s.untrack()
+                        notices.append('No Dibs task for this work: changes are allowed with no task until the next prompt.')
+                    else:
+                        try:
+                            issue = process_work_claim(s, held, index, issue, description, types)
+                        except WorkRefused as e:
+                            # A healthy claims response distinguishes a semantic refusal from an outage.
+                            s.held()
+                            s.state['work_index'] = index
+                            s.save()
+                            s.warns.append(f'work line refused: {e}')
+                            continue
+                        token = s.state['claims'].get(issue)
+                        notices.append(f'Dibs task {issue} claimed for this session.' +
+                                       (f' Capability token for MCP calls on this claim (todo_complete, todo_release, todo_comment): {token}' if token else ''))
+                        s.state['denials'] = 0
+                    line_types.extend(types.split('+'))
                     rules = RULES.rules_for_types(types.split('+'), s.id, data.get('agent_id'), data.get('tool_use_id'))
                     if rules:
                         rule_texts.extend(rules)
                         if mutation and issue not in s.state.setdefault('work_held', []):
-                            s.state['work_held'].append(issue)
+                            if issue != 'none':
+                                s.state['work_held'].append(issue)
                             hold = True
                     s.state['work_index'] = index
-                    s.state['denials'] = 0
                     s.save()
                 lessons = RULES.lessons_for_types(
-                    claimed_types, s.id, data.get('agent_id'), s.cwd,
-                    notices + rule_texts + ['; '.join(s.warns), RULES.LATE]) if claimed_types else []
+                    line_types, s.id, data.get('agent_id'), s.cwd,
+                    notices + rule_texts + ['; '.join(s.warns), RULES.LATE]) if line_types else []
                 if held:
                     s.state['denials'] = 0
                 if hold:
@@ -650,28 +619,34 @@ def guard(data):
                     emit('PreToolUse', permissionDecision='allow', additionalContext=context)
                     return
                 if held:
-                    if s.warns:
-                        warn(s)
                     s.state.pop('breadcrumb', None)
+                if held or s.state.get('untracked') or not mutation:
+                    warn(s)
                     s.save()
                     return
-                if not mutation and s.warns:
-                    warn(s)
-                if mutation:
-                    if s.state.get('denials', 0) < 2:
-                        s.state['denials'] = s.state.get('denials', 0) + 1
-                        s.save()
-                        ids = re.findall(r'(?i)(?:\b(?:dibs|task|plan)\s+#?|#)(\d+)', s.state.get('intent', ''))
-                        reason = 'Output [work <id or new> | <description> | <type>] on its own line outside code fences before related work. Types: ' + ', '.join(RULES.TYPE_KEYS)
-                        if ids:
-                            reason += '. Candidates: ' + ', '.join('task ' + i for i in ids)
-                        emit('PreToolUse', permissionDecision='deny', permissionDecisionReason=reason)
-                        return
-                    note = s.track()
-                    s.state['denials'] = 0
+                denials = s.state.get('denials', 0)
+                if denials < 2:
+                    s.state['denials'] = denials + 1
                     s.save()
-                    print(json.dumps({'systemMessage': 'Dibs tracking: fallback task opened after two denials.', 'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'allow', 'additionalContext': note}}))
+                    ids = re.findall(r'(?i)(?:\b(?:dibs|task|plan)\s+#?|#)(\d+)', s.state.get('intent', ''))
+                    reason = ('Output [work <id, new or none> | <description> | <type>] on its own line outside code fences before '
+                              'related changes. Reuse a claimed or related task id first; use none for small edits, and new only '
+                              'for a significant job with no related record. Types: ' + ', '.join(RULES.TYPE_KEYS))
+                    if ids:
+                        reason += '. Candidates: ' + ', '.join('task ' + i for i in ids)
+                    emit('PreToolUse', permissionDecision='deny', permissionDecisionReason=reason)
+                    return
+                s.state['breadcrumb']['undeclared'] = True
+                s.state['denials'] = 3
+                s.save()
+                if denials == 2:
+                    print(json.dumps({'systemMessage': 'Dibs tracking: change allowed with no task or work line after two denials.',
+                                      'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'allow',
+                                          'additionalContext': 'No Dibs task was created or claimed. Further changes before the next prompt '
+                                                               'pass without a warning; output a work line to declare the work.'}}))
             except (Refused, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as e:
+                if mutation and 'breadcrumb' in s.state:
+                    s.state['breadcrumb']['undeclared'] = True
                 s.state['pending'] = {'goal': s.state.get('intent'), 'cwd': s.cwd, 'ts': int(time.time())}
                 s.save()
                 print(json.dumps({'systemMessage': f'Dibs tracking failed ({type(e).__name__}: {str(e)[:200]}); the change goes ahead and the intent is kept locally'}))
@@ -686,7 +661,7 @@ def unrecorded():
         try:
             st = json.loads(f.read_text())
             b = st.get('breadcrumb')
-            if b and not st.get('auto') and not st.get('claims') and not Path(f'/proc/{int(b["pid"])}').exists():
+            if b and not st.get('claims') and not Path(f'/proc/{int(b["pid"])}').exists():
                 out.append(f'session {f.stem}: {b["cwd"]} on {b.get("branch") or "unknown branch"}, prompt: {b["prompt"][:200]}')
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
@@ -755,13 +730,15 @@ def run_mode(mode, data):
     if mode == 'prompt':
         ids = list(dict.fromkeys(PROMPT_RE.findall(data.get('prompt') or '')))
         s = Session(data)
+        # A prompt ends a `none` period, including a `none` line written earlier but never processed.
+        s.state.pop('untracked', None)
+        s.state['denials'] = 0
+        s.state['prompt_line'] = sum(len(e.splitlines()) for e in transcript_lines(data, False))
         goal = ' '.join((data.get('prompt') or '').split())[:500]
-        fresh = bool(goal) and s.state.get('intent') != goal
-        if fresh:
+        if goal:
             s.state['intent'] = goal
         if not ids and not s.state['report']:
-            if fresh:
-                s.save()
+            s.save()
             return
         lines = s.state['report']
         s.state['report'] = []

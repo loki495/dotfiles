@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -27,6 +28,12 @@ KEY_ID = {k: 5000 + i for i, k in enumerate(KEYS)}
 EXPORT = ''.join(f'## {i}@1 Rule: {k}\nTEXT-{k}\n' for k, i in KEY_ID.items())
 NEW = '103'  # the fake CLI numbers new issues 100 + count of existing ones (5, 6, 7 are seeded)
 OPEN = {'state': 'OPEN', 'body': '', 'revision': 1}
+RETRY = 'Please retry the call.'
+# Runs the hook below a short-lived process named `claude`, so the recorded agent pid is dead afterwards.
+DEAD_AGENT = ('import ctypes, subprocess, sys\n'
+              'ctypes.CDLL(None).prctl(15, b"claude", 0, 0, 0)\n'
+              'p = subprocess.run(sys.argv[1:], input=sys.stdin.buffer.read(), capture_output=True)\n'
+              'sys.stdout.buffer.write(p.stdout); sys.stderr.buffer.write(p.stderr); sys.exit(p.returncode)\n')
 
 
 def text_entry(*texts):
@@ -65,7 +72,8 @@ class WorkBase(unittest.TestCase):
                     'XDG_RUNTIME_DIR': str(root / 'xdg'), 'HOME': str(root / 'home'),
                     'RULE_FILES': str(root / 'rules.md'), 'RULE_TRIGGERS': str(root / 'trig.json'),
                     'RULE_STATE_DIR': str(root / 'rstate'), 'RULE_PRIVATE_KEYS': str(root / 'nokeys.json'),
-                    'SESSIONEER_BIN': str(root / 'no-sessioneer'), 'DIBS_WORK_WAIT_SECONDS': '0.3'}
+                    'SESSIONEER_BIN': str(root / 'no-sessioneer'), 'DIBS_WORK_WAIT_SECONDS': '0.3',
+                    'LESSON_CACHE': str(root / 'lessons.json'), 'LESSON_REFRESH': 'off'}
         self.n = 0
 
     def dbs(self):
@@ -141,6 +149,49 @@ class WorkBase(unittest.TestCase):
 
     def held(self):
         return set(self.dbs()['claims'])
+
+    def assert_untouched(self):
+        """No task created, claimed, commented on or completed."""
+        for command in ('create', 'claim', 'comment', 'complete'):
+            self.assertEqual(self.calls(command), [], command)
+
+    def assert_undeclared_denial(self, out):
+        """Denied because nothing declares the work, not because rules are being shown."""
+        reason = self.assert_denied(out)
+        self.assertRegex(reason, r'\[work[^\]\n]*\bnone\b')
+        self.assertNotIn(RETRY, reason)
+        return reason
+
+    def assert_untracked_allow(self, out):
+        """Allowed with the notice that changes need no task until the next prompt."""
+        self.assertIsNotNone(out)
+        event = self.ev(out)
+        self.assertEqual((event['hookEventName'], event['permissionDecision']), ('PreToolUse', 'allow'))
+        context = event['additionalContext']
+        self.assertIn('next prompt', context.lower())
+        self.assertIn('task', context.lower())
+        self.assertNotIn('Capability token', context)
+        return context
+
+    def assert_third_change_allowed(self, out):
+        self.assertIsNotNone(out)
+        event = self.ev(out)
+        self.assertEqual((event['hookEventName'], event['permissionDecision']), ('PreToolUse', 'allow'))
+        self.assertIn('Dibs', out['systemMessage'])
+        self.assertTrue(event['additionalContext'].strip())
+        self.assertNotIn('Capability token', event['additionalContext'])
+
+    def undeclared_change(self, tid, **kw):
+        """Two denials, then the third change is let through."""
+        self.assert_undeclared_denial(self.touch(tid, **kw))
+        self.assert_undeclared_denial(self.touch(tid, **kw))
+        out = self.touch(tid, **kw)
+        self.assert_third_change_allowed(out)
+        return out
+
+    def use_transcript(self, name):
+        self.transcript = self.root / f'{name}.jsonl'
+        self.transcript.write_text('')
 
 
 class ReviewRegressionTest(WorkBase):
@@ -290,6 +341,17 @@ class WorkLineClaimTest(WorkBase):
         self.assertEqual(len(self.dbs()['issues']) - 3, 1)
         keys = [next(a for a in c if a.startswith('--idempotency-key=')) for c in self.calls('create')]
         self.assertEqual(len(set(keys)), 1)
+
+    def test_lost_create_response_for_a_new_line_retries_the_same_key_without_duplicate(self):
+        self.update_db(lose_create_response_once=True)
+        tid = self.say('[work new | Lost reply | research]')
+        self.assert_not_denied(self.touch(tid))
+        self.assertEqual(self.held(), set())
+        self.assert_not_denied(self.touch(tid))
+        keys = [next(a for a in c if a.startswith('--idempotency-key=')) for c in self.calls('create')]
+        self.assertEqual((len(keys), len(set(keys))), (2, 1))
+        self.assertEqual(len(self.dbs()['issues']) - 3, 1)
+        self.assertEqual(self.held(), {NEW})
 
     def test_two_new_lines_get_different_idempotency_keys(self):
         tid = self.say('[work new | One | research]', '[work new | Two | research]')
@@ -534,6 +596,18 @@ class DenyWithoutClaimTest(WorkBase):
             self.assertIn(kind, reason)
         self.assert_nothing_happened()
 
+    def test_both_denials_name_none_and_say_which_declaration_to_choose(self):
+        tid = self.silent_transcript()
+        for attempt in (1, 2):
+            with self.subTest(attempt=attempt):
+                reason = self.assert_undeclared_denial(self.touch(tid))
+                self.assertRegex(reason, r'\[work[^\]\n]*\bnew\b')
+                for word in ('reuse', 'claimed', 'related', 'small', 'significant'):
+                    self.assertIn(word, reason.lower())
+                for kind in TYPES:
+                    self.assertIn(kind, reason)
+        self.assert_untouched()
+
     def test_every_edit_tool_is_denied_without_a_claim(self):
         tid = self.silent_transcript()
         for tool in ('Edit', 'Write', 'MultiEdit', 'NotebookEdit'):
@@ -562,21 +636,50 @@ class DenyWithoutClaimTest(WorkBase):
         self.assert_denied(self.touch(tid))
         self.assertEqual(self.calls('create'), [])
 
-    def test_third_change_is_auto_tracked_allowed_with_a_visible_warning(self):
+    def test_third_change_is_allowed_with_a_visible_warning_and_creates_nothing(self):
         self.hook('prompt', prompt='Repair the importer')
         tid = self.silent_transcript()
-        self.assert_denied(self.touch(tid))
-        self.assert_denied(self.touch(tid))
-        out = self.touch(tid)
-        self.assertEqual(self.ev(out).get('permissionDecision'), 'allow')
-        self.assertIn('Dibs', out['systemMessage'])
-        self.assertIn(NEW, self.ev(out)['additionalContext'])
-        create = self.calls('create')
-        self.assertEqual(len(create), 1)
-        self.assertIn('Auto-tracked: Repair the importer', ' '.join(create[0]))
-        self.assertIn('--temporary', create[0])
-        self.assertEqual(self.held(), {NEW})
+        self.undeclared_change(tid)
+        self.assert_untouched()
+        self.assertEqual(self.held(), set())
+
+    def test_later_changes_before_the_next_prompt_pass_silently_and_create_nothing(self):
+        tid = self.silent_transcript()
+        self.undeclared_change(tid)
+        for tool, inp in (('Edit', {'file_path': str(self.repo / 'changed.txt')}), ('Write', {'file_path': str(self.repo / 'n')}),
+                          ('MultiEdit', {'file_path': str(self.repo / 'changed.txt')}),
+                          ('NotebookEdit', {'notebook_path': str(self.repo / 'n.ipynb')}),
+                          ('Bash', {'command': "git commit -m 'x'"}), ('Bash', {'command': 'rm f'})) * 2:
+            with self.subTest(tool=tool, inp=inp):
+                self.assertIsNone(self.run_guard(tool, inp, tid))
+        self.assert_untouched()
+
+    def test_the_old_tracking_settings_create_nothing(self):
+        env = {'DIBS_TRACK_AREA': '1', 'DIBS_TRACK_PARENT': '5', 'DIBS_TRACK_GROUP': '2'}
+        tid = self.silent_transcript()
+        self.undeclared_change(tid, env=env)
+        self.assertIsNone(self.touch(tid, env=env))
+        self.assert_untouched()
+        self.assertNotIn('DIBS_TRACK', HOOK.read_text())
+
+    def test_state_left_by_the_old_auto_task_never_creates_or_claims(self):
+        self.state.mkdir()
+        old = {'goal': 'Old goal', 'key': 'abc', 'seq': 0}
+        (self.state / 'sess-1.json').write_text(json.dumps(
+            {'claims': {}, 'auto': {**old, 'id': '5'}, 'pending_create': {**old, 'cwd': str(self.repo)}}))
+        tid = self.silent_transcript()
+        self.undeclared_change(tid)
         self.assertIsNone(self.touch(tid))
+        self.assert_untouched()
+
+    def test_concurrent_undeclared_changes_get_exactly_two_denials_and_one_warning(self):
+        tid = self.silent_transcript()
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            outputs = list(pool.map(lambda _: self.touch(tid), range(5)))
+        denied = [o for o in outputs if o and self.ev(o).get('permissionDecision') == 'deny']
+        warned = [o for o in outputs if o and 'systemMessage' in o]
+        self.assertEqual((len(denied), len(warned), outputs.count(None)), (2, 1, 2), outputs)
+        self.assert_untouched()
 
     def test_a_claim_resets_the_denial_counter(self):
         tid = self.silent_transcript()
@@ -584,11 +687,35 @@ class DenyWithoutClaimTest(WorkBase):
         tid2 = self.say('[work 5 | Claim now | research]', append=True)
         self.assert_not_denied(self.touch(tid2))
         self.update_db(claims={})
-        self.assert_denied(self.touch(tid2))
-        self.assert_denied(self.touch(tid2))
+        self.undeclared_change(tid2)
         self.assertEqual(self.calls('create'), [])
-        self.assertEqual(self.ev(self.touch(tid2))['permissionDecision'], 'allow')
-        self.assertEqual(len(self.calls('create')), 1)
+        self.assertEqual(len(self.calls('claim')), 1)
+
+    def test_a_held_claim_resets_the_denial_counter(self):
+        tid = self.silent_transcript()
+        self.assert_denied(self.touch(tid))
+        self.assert_denied(self.touch(tid))
+        self.update_db(claims={'5': {'token': 'external', 'agent': 'claude:tester:sess-1'}})
+        self.assertIsNone(self.touch(tid))
+        self.update_db(claims={})
+        self.undeclared_change(tid)
+        self.assert_untouched()
+
+    def test_a_claim_after_the_third_change_makes_later_unclaimed_changes_denied_again(self):
+        tid = self.silent_transcript()
+        self.undeclared_change(tid)
+        tid2 = self.say('[work 5 | Declare late | research]', append=True)
+        self.assert_not_denied(self.touch(tid2))
+        self.assertEqual(self.held(), {'5'})
+        self.update_db(claims={})
+        self.undeclared_change(tid2)
+
+    def test_a_refused_claim_line_does_not_reset_the_denial_counter(self):
+        self.assert_denied(self.touch(self.silent_transcript()))
+        tid = self.say('[work 6 | closed | research]', append=True)
+        self.assert_denied(self.touch(tid))
+        self.assert_third_change_allowed(self.touch(tid))
+        self.assert_nothing_happened()
 
     def test_denial_counters_are_per_session(self):
         tid = self.silent_transcript()
@@ -657,6 +784,430 @@ class DenyWithoutClaimTest(WorkBase):
         p = subprocess.run([sys.executable, str(HOOK), 'guard'], input='{nope', text=True, capture_output=True, env=self.env)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertNotIn('"deny"', p.stdout)
+
+
+class NoneLineTest(WorkBase):
+    # intent: contracts 2 and 3, `none` declares work that needs no task: rules and lessons are delivered, nothing is
+    # written to Dibs, and changes pass until the next prompt. Only fresh rules on a change hold the call, once.
+    def none(self, types='research', description='Small edit', **kw):
+        return self.say(f'[work none | {description} | {types}]', **kw)
+
+    def test_change_without_rules_is_allowed_with_the_notice_and_touches_nothing(self):
+        context = self.assert_untracked_allow(self.touch(self.none()))
+        self.assertNotIn('TEXT-', context)
+        self.assertNotIn(LATE, context)
+        self.assert_untouched()
+        self.assertEqual(self.held(), set())
+
+    def test_read_delivers_the_rules_of_its_types_and_the_next_change_is_silent(self):
+        tid = self.none('code+tests')
+        context = self.assert_untracked_allow(self.read(tid))
+        self.assertEqual({k for k in KEYS if f'TEXT-{k}' in context}, {'live-repo', 'test-file', 'test-run'})
+        self.assertTrue(context.endswith(LATE))
+        self.assertIsNone(self.touch(tid))
+        self.assert_untouched()
+
+    def test_each_type_delivers_exactly_its_keys(self):
+        for kind in TYPES:
+            with self.subTest(kind=kind):
+                context = self.assert_untracked_allow(self.read(self.none(kind), session_id=f'none-{kind}'))
+                self.assertEqual({k for k in KEYS if f'TEXT-{k}' in context}, set(TYPE_KEYS[kind]))
+        self.assert_untouched()
+
+    def test_change_with_fresh_rules_is_denied_once_with_notice_rules_and_retry(self):
+        tid = self.none('code')
+        out = self.touch(tid)
+        reason = self.assert_denied(out)
+        for text in ('TEXT-live-repo', RETRY):
+            self.assertIn(text, reason)
+        self.assertIn('next prompt', reason.lower())
+        self.assertNotIn(LATE, reason)
+        self.assertNotIn('additionalContext', self.ev(out))
+        self.assert_untouched()
+        self.assertIsNone(self.touch(tid))
+        self.assertIsNone(self.edit(tid))
+        self.assert_untouched()
+
+    def test_every_mutating_tool_is_held_for_fresh_rules_and_passes_on_retry(self):
+        for tool, name in (('Edit', 'changed.txt'), ('Write', 'n.txt'), ('MultiEdit', 'changed.txt'), ('NotebookEdit', 'n.ipynb')):
+            with self.subTest(tool=tool):
+                tid = self.none('code')
+                inp = {'file_path': str(self.repo / name)}
+                reason = self.assert_denied(self.run_guard(tool, inp, tid, session_id=f's-{tool}'))
+                self.assertIn('TEXT-live-repo', reason)
+                self.assertIsNone(self.run_guard(tool, inp, tid, session_id=f's-{tool}'))
+        self.assert_untouched()
+
+    def test_change_with_already_delivered_rules_is_allowed_with_the_notice(self):
+        self.read(self.say('[work 5 | Read first | code]'))
+        self.update_db(claims={})
+        context = self.assert_untracked_allow(self.touch(self.none('code', append=True)))
+        self.assertNotIn('TEXT-', context)
+        self.assertNotIn(LATE, context)
+        self.assertEqual((len(self.calls('claim')), self.calls('create')), (1, []))
+
+    def test_a_second_none_line_holds_only_for_rules_not_yet_delivered(self):
+        tid = self.none('code')
+        self.assert_denied(self.touch(tid))
+        self.assertIsNone(self.touch(tid))
+        tid = self.none('tests', append=True)
+        reason = self.assert_denied(self.touch(tid))
+        self.assertIn('TEXT-test-file', reason)
+        self.assertNotIn('TEXT-live-repo', reason)
+        self.assertIsNone(self.touch(tid))
+        context = self.assert_untracked_allow(self.touch(self.none('code+tests', append=True)))
+        self.assertNotIn('TEXT-', context)
+        self.assert_untouched()
+
+    def test_changes_while_untracked_pass_silently_for_every_tool(self):
+        self.assert_untracked_allow(self.touch(self.none()))
+        tid = self.say('No new declaration.', append=True)
+        for tool, inp in (('Edit', {'file_path': str(self.repo / 'changed.txt')}), ('Write', {'file_path': str(self.repo / 'n')}),
+                          ('MultiEdit', {'file_path': str(self.repo / 'changed.txt')}),
+                          ('NotebookEdit', {'notebook_path': str(self.repo / 'n.ipynb')}),
+                          ('Bash', {'command': "git commit -m 'x'"}), ('Bash', {'command': 'rm f'})) * 2:
+            with self.subTest(tool=tool, inp=inp):
+                self.assertIsNone(self.run_guard(tool, inp, tid))
+        self.assert_untouched()
+        self.assertEqual(self.held(), set())
+
+    def test_no_other_hook_mode_ends_the_state_or_writes_a_checkpoint(self):
+        tid = self.none()
+        self.assert_untracked_allow(self.touch(tid))
+        self.hook('heartbeat', env={'DIBS_BLOCK_BEAT_SECONDS': '0'})
+        for event in ('PreCompact', 'SessionEnd'):
+            self.hook('checkpoint', hook_event_name=event)
+        self.hook('stop', last_assistant_message='Plain reply.\nContinue in this session: more.')
+        self.hook('recover', hook_event_name='SessionStart')
+        self.assertIsNone(self.touch(tid))
+        self.assert_untouched()
+
+    def test_untracked_is_per_session(self):
+        self.assert_untracked_allow(self.touch(self.none()))
+        self.use_transcript('other')
+        self.assert_undeclared_denial(self.touch(self.say('Just thinking.'), session_id='sess-2'))
+
+    def test_a_none_line_after_one_or_two_denials_is_accepted(self):
+        for denials in (1, 2):
+            with self.subTest(denials=denials):
+                session = f'late-{denials}'
+                self.use_transcript(session)
+                tid = self.say('Just thinking.')
+                for _ in range(denials):
+                    self.assert_undeclared_denial(self.touch(tid, session_id=session))
+                tid = self.none(append=True)
+                self.assert_untracked_allow(self.touch(tid, session_id=session))
+                self.assertIsNone(self.touch(tid, session_id=session))
+        self.assert_untouched()
+
+    def test_a_held_claim_is_left_alone(self):
+        claims = {'5': {'token': 'external', 'agent': 'claude:tester:sess-1'}}
+        self.update_db(claims=claims)
+        self.assert_untracked_allow(self.touch(self.none()))
+        self.assert_untouched()
+        self.assertEqual(self.dbs()['claims'], claims)
+
+    def test_id_and_new_lines_still_claim_while_untracked(self):
+        self.assert_untracked_allow(self.touch(self.none()))
+        out = self.touch(self.say('[work 5 | Now tracked | research]', append=True))
+        self.assertIn('tok5', self.ev(out)['additionalContext'])
+        self.assertEqual(self.held(), {'5'})
+        self.touch(self.say('[work new | And more | research]', append=True))
+        self.assertEqual(len(self.calls('create')), 1)
+        self.assertEqual(len(self.held()), 2)
+
+    def test_none_and_id_lines_in_one_turn_claim_only_the_id(self):
+        lines = ('[work none | Small | research]', '[work 5 | Tracked | research]')
+        for index, texts in enumerate((lines, lines[::-1])):
+            with self.subTest(first=texts[0]):
+                session = f'both-{index}'
+                self.use_transcript(session)
+                self.update_db(claims={})
+                self.assert_not_denied(self.touch(self.say(*texts), session_id=session))
+                self.assertEqual(self.held(), {'5'})
+        self.assertEqual(self.calls('create'), [])
+
+    def test_concurrent_changes_with_one_fresh_line_are_held_exactly_once(self):
+        tid = self.none('code')
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            outputs = list(pool.map(lambda _: self.touch(tid), range(4)))
+        denied = [o for o in outputs if o and self.ev(o).get('permissionDecision') == 'deny']
+        self.assertEqual((len(denied), outputs.count(None)), (1, 3), outputs)
+        self.assertIn(RETRY, self.ev(denied[0])['permissionDecisionReason'])
+        self.assert_untouched()
+
+    def test_scratch_edit_and_mcp_call_with_a_line_are_not_held(self):
+        for index, (tool, inp) in enumerate((('Write', {'file_path': '/tmp/scratch-xyz.txt'}),
+                                             ('mcp__dibs__todo_show', {'ids': [5]}))):
+            with self.subTest(tool=tool):
+                session = f'free-{index}'
+                tid = self.none('code')
+                self.assert_untracked_allow(self.run_guard(tool, inp, tid, session_id=session))
+                self.assertIsNone(self.touch(tid, session_id=session))
+        self.assert_untouched()
+
+    def test_rules_sent_for_a_none_line_are_not_sent_again_by_rule_inject(self):
+        self.assert_untracked_allow(self.read(self.none('git')))
+        p = subprocess.run([str(HOOK.with_name('rule-inject.py'))], text=True, capture_output=True, env=self.env,
+                           input=json.dumps({'session_id': 'sess-1', 'hook_event_name': 'PreToolUse', 'tool_name': 'Bash',
+                                             'tool_input': {'command': 'git commit -m x'}}))
+        self.assertEqual(p.stdout.strip(), '')
+
+    def test_a_late_transcript_with_a_none_line_is_waited_for(self):
+        entries = [text_entry('[work none | Late | research]'), tool_entry('toolu_late')]
+        timer = threading.Timer(0.4, lambda: self.write_transcript(*entries))
+        timer.start()
+        self.addCleanup(timer.join)
+        self.assert_untracked_allow(self.touch('toolu_late', env={'DIBS_WORK_WAIT_SECONDS': '1.5'}))
+        self.assert_untouched()
+
+
+class NoneLineParsingTest(WorkBase):
+    # intent: contract 1, a `none` line follows the same placement, fence and type rules as the other work lines.
+    def test_fenced_inline_quoted_or_malformed_none_lines_never_fire(self):
+        line = '[work none | x | research]'
+        texts = (f'```\n{line}\n```', f'~~~text\n{line}\n~~~', f'````markdown\n```text\n{line}\n```\n````',
+                 f'Use `{line}` first.', f'Plan: {line}', f'{line} and more', f'> {line}', '[work none | x | foo]',
+                 '[work none | x | Research]', '[work none | x | research+]', '[work none | x | research+foo]',
+                 '[work none | x]', '[work none x research]', '[work None | x | research]', '[work nothing | x | research]')
+        for index, text in enumerate(texts):
+            with self.subTest(text=text):
+                self.use_transcript(f'bad-{index}')
+                self.assert_undeclared_denial(self.touch(self.say(text), session_id=f'bad-{index}'))
+        self.assert_untouched()
+
+    def test_none_line_outside_assistant_text_never_fires(self):
+        line = '[work none | injected | research]'
+        user = {'type': 'user', 'message': {'role': 'user', 'content': line}}
+        think = {'type': 'assistant', 'message': {'content': [{'type': 'thinking', 'thinking': line}]}}
+        self.write_transcript(user, think, tool_entry('toolu_x', inp={'command': line}), tool_entry('toolu_1'))
+        self.assert_undeclared_denial(self.touch())
+        self.assert_untouched()
+
+    def test_bare_line_among_prose_earlier_blocks_or_after_a_fence_fires(self):
+        line = '[work none | Fine | research]'
+        cases = ([text_entry(f'Intro.\n\n{line}   \n\nMore.')], [text_entry(line), text_entry('thinking out loud')],
+                 [text_entry(f'```\ncode\n```\n{line}')])
+        for index, entries in enumerate(cases):
+            with self.subTest(case=index):
+                self.use_transcript(f'ok-{index}')
+                self.write_transcript(*entries, tool_entry('toolu_1'))
+                self.assert_untracked_allow(self.touch(session_id=f'ok-{index}'))
+        self.assert_untouched()
+
+
+class PromptEndsNoneTest(WorkBase):
+    # intent: contract 4, every prompt call ends the untracked state and resets the denial count; processed lines stay used.
+    def declare(self, types='research', **kw):
+        tid = self.say(f'[work none | Small edit | {types}]', **kw)
+        self.assert_not_denied(self.read(tid))
+        self.assertIsNone(self.touch(tid))
+        return tid
+
+    def test_next_change_after_a_prompt_is_denied_twice_then_allowed(self):
+        tid = self.declare()
+        self.hook('prompt', prompt='Next thing')
+        self.undeclared_change(tid)
+        self.assertIsNone(self.touch(tid))
+        self.assert_untouched()
+
+    def test_repeated_or_empty_prompts_also_end_the_state(self):
+        for index, prompt in enumerate(('go', '', None)):
+            with self.subTest(prompt=prompt):
+                session = f'again-{index}'
+                self.use_transcript(session)
+                self.hook('prompt', session_id=session, prompt='go')
+                tid = self.say('[work none | Small | research]')
+                self.assert_untracked_allow(self.touch(tid, session_id=session))
+                data = {} if prompt is None else {'prompt': prompt}
+                self.hook('prompt', session_id=session, **data)
+                self.assert_undeclared_denial(self.touch(tid, session_id=session))
+
+    def test_a_processed_none_line_never_applies_again(self):
+        tid = self.declare('code')
+        self.hook('prompt', prompt='Next thing')
+        self.assertIsNone(self.read(tid))
+        self.assert_undeclared_denial(self.edit(tid))
+        self.assert_undeclared_denial(self.touch(tid))
+
+    def test_a_new_none_line_after_a_prompt_applies_without_resending_rules(self):
+        self.declare('code')
+        self.hook('prompt', prompt='Next thing')
+        tid = self.say('[work none | Another | code]', append=True)
+        context = self.assert_untracked_allow(self.touch(tid))
+        self.assertNotIn('TEXT-', context)
+        self.assertIsNone(self.touch(tid))
+        self.assert_untouched()
+
+    def prompt_with_transcript(self, session='sess-1', prompt='Next thing'):
+        self.hook('prompt', session_id=session, prompt=prompt, transcript_path=str(self.transcript))
+
+    def test_an_unprocessed_none_line_written_before_a_prompt_never_applies(self):
+        cases = {'first': (None, 'Next thing'), 'same-text': ('Next thing', 'Next thing'), 'empty': ('Earlier', ''),
+                 'after-processed': ('Earlier', 'Next thing')}
+        for session, (earlier, prompt) in cases.items():
+            with self.subTest(session):
+                self.use_transcript(session)
+                if earlier:
+                    self.prompt_with_transcript(session, earlier)
+                if session == 'after-processed':
+                    self.assert_untracked_allow(self.touch(self.say('[work none | Used | research]'), session_id=session))
+                self.say('[work none | Never processed | research]', append=True)
+                self.prompt_with_transcript(session, prompt)
+                tid = self.say('Just working.', append=True)
+                self.assertIsNone(self.read(tid, session_id=session))
+                self.assert_undeclared_denial(self.touch(tid, session_id=session))
+        self.assert_untouched()
+
+    def test_a_none_line_written_after_a_prompt_applies(self):
+        for session, before in (('empty', None), ('stale', '[work none | Never processed | research]')):
+            with self.subTest(session):
+                self.use_transcript(session)
+                if before:
+                    self.say(before)
+                self.prompt_with_transcript(session)
+                tid = self.say('[work none | Fresh | research]', append=True)
+                self.assert_untracked_allow(self.touch(tid, session_id=session))
+                self.assertIsNone(self.touch(tid, session_id=session))
+        self.assert_untouched()
+
+    def test_a_prompt_resets_the_denial_count(self):
+        tid = self.say('Just thinking.')
+        self.assert_undeclared_denial(self.touch(tid))
+        self.assert_undeclared_denial(self.touch(tid))
+        self.hook('prompt', prompt='Next thing')
+        self.undeclared_change(tid)
+
+    def test_a_prompt_after_the_allowed_third_change_denies_again(self):
+        tid = self.say('Just thinking.')
+        for prompt in ('First', 'Second', 'Second'):
+            with self.subTest(prompt=prompt):
+                self.hook('prompt', prompt=prompt)
+                self.undeclared_change(tid)
+                self.assertIsNone(self.touch(tid))
+        self.assert_untouched()
+
+    def test_another_sessions_prompt_changes_nothing(self):
+        tid = self.declare()
+        self.hook('prompt', session_id='sess-2', prompt='Elsewhere')
+        self.assertIsNone(self.touch(tid))
+
+
+class NoneLinePassThroughTest(WorkBase):
+    # intent: contract 8, subagents, dry run, Dibs outages and bad input behave as before when a `none` line is present.
+    def test_subagent_call_is_ignored_and_does_not_untrack_the_session(self):
+        tid = self.say('[work none | Sub | research]')
+        self.assertIsNone(self.touch(tid, agent_id='agent-7'))
+        self.assertEqual(self.dbs()['log'], [])
+        self.use_transcript('main')
+        self.assert_undeclared_denial(self.touch(self.say('Just thinking.')))
+
+    def test_dry_run_is_silent_and_does_not_untrack_the_session(self):
+        tid = self.say('[work none | Dry | code]')
+        self.assertIsNone(self.touch(tid, env={'DIBS_BLOCK_DRY_RUN': '1'}))
+        self.assertEqual(self.dbs()['log'], [])
+        self.use_transcript('real')
+        self.assert_undeclared_denial(self.touch(self.say('Just thinking.')))
+
+    def test_dibs_outage_missing_session_and_unusable_state_do_not_deny(self):
+        blocker = self.root / 'a-file'
+        blocker.write_text('x')
+        tid = self.say('[work none | Offline | research]')
+        self.assert_not_denied(self.touch(tid, env={'DIBS_CLI': '/nonexistent/dibs'}, session_id='offline'))
+        self.assert_not_denied(self.touch(tid, session_id=''))
+        self.assert_not_denied(self.touch(tid, env={'DIBS_BLOCK_STATE_DIR': str(blocker)}))
+        self.assert_untouched()
+
+
+class RecoverUntrackedTest(WorkBase):
+    # intent: contract 7, recover reports dead sessions that changed things without declaring them, never `none` work.
+    # Each negative case has a `loud` control session so an empty recover answer cannot pass it.
+    def start(self, session, text='Just thinking.'):
+        self.use_transcript(session)
+        return self.say(text)
+
+    def dead(self, session, tid, env=None):
+        """A change made by an agent process that is gone when recover runs."""
+        p = subprocess.run([sys.executable, '-c', DEAD_AGENT, sys.executable, str(HOOK), 'guard'], text=True,
+                           input=json.dumps(self.payload('Bash', {'command': 'touch f'}, tid, session_id=session)),
+                           capture_output=True, env={**self.env, **(env or {})})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout) if p.stdout.strip() else None
+
+    def undeclared(self, session, tid):
+        self.assert_undeclared_denial(self.dead(session, tid))
+        self.assert_undeclared_denial(self.dead(session, tid))
+        self.assert_third_change_allowed(self.dead(session, tid))
+
+    def declare(self, session, types='research'):
+        tid = self.say('[work none | Small edit | %s]' % types, append=True)
+        self.assert_untracked_allow(self.dead(session, tid))
+        self.assertIsNone(self.dead(session, tid))
+        return tid
+
+    def listed(self):
+        out = self.hook('recover', session_id='fresh', hook_event_name='SessionStart')
+        return out['hookSpecificOutput']['additionalContext'] if out else ''
+
+    def assert_only_loud_listed(self):
+        self.undeclared('loud', self.start('loud'))
+        context = self.listed()
+        self.assertIn('session loud:', context)
+        self.assertNotIn('quiet', context)
+
+    def test_undeclared_changes_after_two_denials_are_listed(self):
+        self.hook('prompt', session_id='loud', prompt='Half done refactor')
+        self.undeclared('loud', self.start('loud'))
+        context = self.listed()
+        for text in ('session loud:', str(self.repo), 'work-test', 'Half done refactor'):
+            self.assertIn(text, context)
+        self.assert_untouched()
+
+    def test_changes_under_none_are_not_listed(self):
+        self.start('quiet')
+        self.declare('quiet')
+        self.assert_only_loud_listed()
+
+    def test_denials_before_the_none_line_do_not_list_the_session(self):
+        for denials in (1, 2):
+            tid = self.start(f'quiet-{denials}')
+            for _ in range(denials):
+                self.assert_undeclared_denial(self.dead(f'quiet-{denials}', tid))
+            self.declare(f'quiet-{denials}')
+        self.assert_only_loud_listed()
+
+    def test_a_none_line_held_for_rules_then_retried_is_not_listed(self):
+        self.start('quiet')
+        tid = self.say('[work none | Small edit | code]', append=True)
+        self.assert_denied(self.dead('quiet', tid))
+        self.assertIsNone(self.dead('quiet', tid))
+        self.assert_only_loud_listed()
+
+    def test_a_later_none_line_does_not_hide_undeclared_changes(self):
+        self.undeclared('loud', self.start('loud'))
+        self.declare('loud')
+        self.assertIn('session loud:', self.listed())
+
+    def test_a_prompt_and_a_none_line_do_not_hide_undeclared_changes(self):
+        self.undeclared('loud', self.start('loud'))
+        self.hook('prompt', session_id='loud', prompt='Next thing')
+        self.declare('loud')
+        self.hook('prompt', session_id='loud', prompt='And another')
+        self.declare('loud')
+        self.assertIn('session loud:', self.listed())
+
+    def test_undeclared_changes_after_a_none_period_are_listed(self):
+        self.start('loud')
+        tid = self.declare('loud')
+        self.hook('prompt', session_id='loud', prompt='Next thing')
+        self.undeclared('loud', tid)
+        self.assertIn('session loud:', self.listed())
+
+    def test_a_change_let_through_during_an_outage_is_not_hidden_by_a_none_line(self):
+        tid = self.start('loud')
+        self.assert_not_denied(self.dead('loud', tid, env={'DIBS_CLI': '/nonexistent/dibs'}))
+        self.declare('loud')
+        self.assertIn('session loud:', self.listed())
 
 
 class TemporaryTaskSurvivalTest(WorkBase):

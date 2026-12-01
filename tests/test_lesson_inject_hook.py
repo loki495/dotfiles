@@ -749,6 +749,37 @@ class WorkLineLessonTest(WorkBase):
         ctx = self.context(self.read(self.say('[work 5 | open | research]', append=True)))
         self.assertIn('[lesson 1]', ctx)
 
+    # `none` lines (contract 2): lessons travel with the notice and rules; lessons alone never hold a call.
+    def test_none_line_gets_rules_lessons_and_the_notice_without_a_claim(self):
+        self.write_cache(lesson(1, triggers=['code']))
+        ctx = self.context(self.read(self.say('[work none | Small | code]')))
+        for text in ('TEXT-live-repo', '[lesson 1] summary 1'):
+            self.assertIn(text, ctx)
+        self.assertIn('next prompt', ctx.lower())
+        self.assert_untouched()
+
+    def test_none_line_deny_to_show_rules_carries_lessons_once(self):
+        self.write_cache(lesson(1, triggers=['code']))
+        tid = self.say('[work none | Small | code]')
+        reason = self.assert_denied(self.touch(tid))
+        for text in ('TEXT-live-repo', '[lesson 1] summary 1', 'Please retry the call.'):
+            self.assertIn(text, reason)
+        self.assertIsNone(self.touch(tid))
+        self.assert_untouched()
+
+    def test_none_line_with_lessons_only_does_not_deny(self):
+        self.write_cache(lesson(1, triggers=['research']))
+        ctx = self.context(self.touch(self.say('[work none | Look | research]')))
+        self.assertIn('[lesson 1] summary 1', ctx)
+        self.assertNotIn(LATE_PHRASE, ctx)
+        self.assert_untouched()
+
+    def test_none_line_types_pick_their_own_lessons_only(self):
+        self.write_cache(lesson(1, triggers=['git commit']), lesson(2, triggers=['git']),
+                         lesson(3, triggers=['live site']), lesson(4, triggers=['docs']))
+        ctx = self.context(self.read(self.say('[work none | Mixed | git+live-site]')))
+        self.assertEqual(sorted(int(m.group(1)) for m in LESSON_LINE.finditer(ctx)), [2, 3])
+
     def test_broken_cache_leaves_the_guard_unchanged(self):
         self.cache.write_text('not json')
         reason = self.assert_denied(self.touch(self.say('[work 5 | Change | code]')))
