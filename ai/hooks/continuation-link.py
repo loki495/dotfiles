@@ -18,6 +18,7 @@ import sys
 import time
 
 ARCHIVE_TEXT = "Sessioneer archives it once it is idle and holds no claim; do not archive it yourself"
+SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 SESSION_LINE = re.compile(r"^Session:[ \t]*(\S+)[ \t]+(?:·[ \t]*)?(\S+)", re.M)
 SOURCE_LINE = re.compile(r"^Source session:[ \t]*(\S+)(?:[ \t]+([^\s(]+))?[ \t]*\(", re.M)
 SLASH_TAKEOVER = re.compile(r"\A\s*/takeover[ \t]+(\S+)((?:[ \t]+\S+){0,2})")
@@ -128,7 +129,7 @@ def source_line(prompt):
 
 def session_line(text):
     match = SESSION_LINE.search(text)
-    return match.group(2) if match else None
+    return match.group(2) if match and SESSION_ID.fullmatch(match.group(2)) else None
 
 
 def dibs_show(*args):
