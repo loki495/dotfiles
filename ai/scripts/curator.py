@@ -8,7 +8,9 @@ precheck fails, or no candidate has quota (a run probes the live quota with one 
 per profile; `gate` and `--dry-run` do not). A run claims the standing issue `Curator runs`, launches
 `claude -p` bound to Dibs only (plus Read/Grep/Glob on paths under TOOL_PATHS), checks the model from the
 init and assistant events and the quota from its rate limit events, posts one report comment and releases. SIGTERM and SIGINT stop
-the agent's process group, then report and release (outcome `stopped by signal`, exit 3). The lock file
+the agent's process group, then report and release (outcome `stopped by signal`, exit 3); one arriving
+during the claim call waits until the token is kept. A run that finds a stale holder sends it TERM, waits
+STALE_WAIT_SEC (curator.conf, default 60) for its own stop path, then KILLs it and its agent. The lock file
 holds `pid start deadline` while a run is live and is truncated on release.
 
 Usage:
@@ -42,6 +44,7 @@ PROPOSALS_TITLE = "Curator proposals"
 TOOL_RE = re.compile(r"^(Read|Grep|Glob)\(//([^\s()*]+)/\*\*\)$")
 MCP_RE = re.compile(r"^mcp__dibs__\w+$")
 PASS_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+STOP_SIGNALS = {signal.SIGTERM, signal.SIGINT}
 PLACEHOLDERS = ("run_id", "pass", "runs_issue", "proposals_issue", "last_ok", "model")
 
 
@@ -100,7 +103,7 @@ def number(text, label, minimum=0.0, allow_equal=False):
 def load_config():
     curator_home = os.path.expanduser(os.environ.get("CURATOR_HOME") or "~/dotfiles/ai/curator")
     raw = {"ACTIVE_MIN": "30", "ACTIVITY_PATHS": "", "PROBE_MODEL": "claude-haiku-5-5", "PROBE_TIMEOUT_SEC": "90",
-           "HEARTBEAT_SEC": "600", "LOG_DAYS": "14", "LOG_KEEP": "200", "DIBS_AREA": "2",
+           "HEARTBEAT_SEC": "600", "STALE_WAIT_SEC": "60", "LOG_DAYS": "14", "LOG_KEEP": "200", "DIBS_AREA": "2",
            "DIBS_GROUP": "AI workflows", "TOOL_PATHS": "~/www:~/dotfiles"}
     raw.update(read_keyvalues(os.path.join(curator_home, "curator.conf")))
     cfg = {
@@ -110,6 +113,7 @@ def load_config():
         "probe_model": raw["PROBE_MODEL"],
         "probe_timeout_sec": number(raw["PROBE_TIMEOUT_SEC"], "PROBE_TIMEOUT_SEC"),
         "heartbeat_sec": number(raw["HEARTBEAT_SEC"], "HEARTBEAT_SEC"),
+        "stale_wait_sec": number(raw["STALE_WAIT_SEC"], "STALE_WAIT_SEC"),
         "log_days": number(raw["LOG_DAYS"], "LOG_DAYS"),
         "log_keep": int(number(raw["LOG_KEEP"], "LOG_KEEP", 0, True)),
         "area": str(int(number(raw["DIBS_AREA"], "DIBS_AREA"))),
@@ -268,7 +272,25 @@ def is_stale_holder(f):
     return pid
 
 
-def kill_stale_holder(f):
+def child_groups(pid):
+    """Process groups of pid's direct children, such as the agent the run started in its own session."""
+    groups = set()
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            if int(open(f"/proc/{entry}/stat").read().rsplit(")", 1)[1].split()[1]) == pid:
+                groups.add(os.getpgid(int(entry)))
+        except (OSError, IndexError, ValueError):
+            pass
+    return groups
+
+
+def kill_stale_holder(f, wait):
+    """TERM the holder and give its stop path (agent stop, report, release) wait seconds before KILL.
+
+    KILL leaves the agent orphaned in its own session, so its group is killed too.
+    """
     pid = is_stale_holder(f)
     if pid is None:
         return False
@@ -278,9 +300,15 @@ def kill_stale_holder(f):
             return False
         say(f"killing stale curator holder {pid}")
         os.killpg(group, signal.SIGTERM)
-        if wait_for_lock(f, 10):
+        if wait_for_lock(f, wait):
             return True
+        orphans = child_groups(pid) - {group, os.getpgrp()}
         os.killpg(group, signal.SIGKILL)
+        for g in orphans:
+            try:
+                os.killpg(g, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
     except ProcessLookupError:
         pass
     return wait_for_lock(f, 5)
@@ -302,7 +330,7 @@ def _lock(cfg, p, take):
     elif not os.path.exists(path):
         return None, None
     f = open(path, "a+")
-    if not try_flock(f) and not (take and kill_stale_holder(f)):
+    if not try_flock(f) and not (take and kill_stale_holder(f, cfg["stale_wait_sec"])):
         f.close()
         return None, "already running"
     if not take:
@@ -774,14 +802,21 @@ def do_run(cfg, p, d, run_id):
     prompt = build_prompt(cfg, p, cand, run_id, runs_issue, proposals_issue, last)
     agent = f"curator:curator {p['name']} {run_id}:{session_id}"
     minutes = math.ceil(p["timeout_min"] + 15)
+    # A stop during the claim call would lose a token the server already granted; it waits until the token is kept.
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
     try:
         claim = dibs("todo:agent:claim", runs_issue, "--agent", agent, "--pid", os.getpid(), "--minutes", minutes)
         token = claim["capability_token"]
     except DibsExit:
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
         say(f"skip: claim refused on issue {runs_issue}")
         return 0
     except (DibsError, KeyError, TypeError) as e:
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
         raise DibsError(f"claim: {e}")
+    except BaseException:
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+        raise
     info = {"outcome": "dibs error", "result": None, "verified": None, "others": []}
     started = time.time()
     runs_dir = os.path.join(cfg["state"], "runs")
@@ -789,6 +824,7 @@ def do_run(cfg, p, d, run_id):
     before = []
 
     def launch():
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
         os.makedirs(runs_dir, exist_ok=True)
         before.append(rule_snapshot())
         say(f"launching {cand['agent']} {cand['profile']} {cand['model']} {cand['effort']} for run {run_id}")

@@ -96,6 +96,10 @@ elif cmd == 'todo:agent:create':
     os.replace(tmp, sp)
     out({'id': n, 'title': rest[0]})
 elif cmd == 'todo:agent:claim':
+    if state.get('claim_sleep'):
+        open(os.path.join(d, 'claiming'), 'w').close()
+        import time
+        time.sleep(state['claim_sleep'])
     if state.get('claim_refuse'):
         sys.stderr.write('claim refused\\n')
         sys.exit(1)
@@ -198,7 +202,20 @@ p = os.path.join(d, 'pre.rc')
 sys.exit(int(open(p).read()) if os.path.exists(p) else 0)
 '''
 
-LOCK_HOLDER = '''import fcntl, math, os, sys, time
+LOCK_HOLDER = '''import fcntl, math, os, signal, subprocess, sys, time
+mode = sys.argv[4] if len(sys.argv) > 4 else ''
+here = os.path.dirname(os.path.abspath(__file__))
+if mode == 'slow-stop':
+    def stop(*_):
+        time.sleep(12)
+        open(os.path.join(here, 'stopped'), 'w').close()
+        sys.exit(0)
+    signal.signal(signal.SIGTERM, stop)
+elif mode == 'ignore-term-with-agent':
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    agent = subprocess.Popen([sys.executable, '-c', 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(120)'],
+                             start_new_session=True)
+    open(os.path.join(here, 'agent.pid'), 'w').write(str(agent.pid))
 f = open(sys.argv[1], 'a+')
 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
 base = math.ceil(time.time())
@@ -467,14 +484,18 @@ class CuratorCase(unittest.TestCase):
 
     # lock holders
 
-    def hold_lock(self, start_offset=0, deadline_offset=600, script_name='curator.py'):
-        """A process holding the flock; the file says it started start_offset s from now, due at deadline_offset."""
+    def hold_lock(self, start_offset=0, deadline_offset=600, script_name='curator.py', mode=''):
+        """A process holding the flock; the file says it started start_offset s from now, due at deadline_offset.
+
+        mode `slow-stop` takes 12 s to exit on TERM; `ignore-term-with-agent` ignores TERM and runs a child in its
+        own session (pid in agent.pid next to the script), like a run's agent.
+        """
         d = self.tmp / f'holder-{len(self.holders)}'
         d.mkdir()
         script = d / script_name
         script.write_text(LOCK_HOLDER)
         p = subprocess.Popen([sys.executable, str(script), str(self.state / 'curator.lock'),
-                              str(start_offset), str(deadline_offset)],
+                              str(start_offset), str(deadline_offset), mode],
                              env=self.env(), stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True,
                              start_new_session=True)
         self.holders.append(p)
@@ -617,6 +638,10 @@ class ConfigurationTests(CuratorCase):
         self.write_conf(ACTIVE_MIN='abc')
         self.assert_config_error()
 
+    def test_bad_stale_wait_in_conf(self):
+        self.write_conf(STALE_WAIT_SEC='-5')
+        self.assert_config_error()
+
     def test_unknown_conf_keys_and_comments_are_ignored(self):
         with open(self.chome / 'curator.conf', 'a') as f:
             f.write('SOMETHING_NEW=whatever\n  # indented comment\n')
@@ -682,6 +707,32 @@ class LockTests(CuratorCase):
         self.assertTrue(self.wait_dead(holder.pid), 'stale holder still alive')
         self.assertEqual(len(self.claude_calls()), 1)
         self.assertEqual(self.last_file()['outcome'], 'ok')
+
+    def test_stale_holder_gets_time_for_its_own_stop_path(self):
+        holder = self.hold_lock(deadline_offset=-60, mode='slow-stop')
+        self.standing()
+        r = self.run_pass()
+        self.assertEqual(r.code, 0, r.out + r.err)
+        self.assertEqual(holder.wait(timeout=5), 0, 'holder was killed before its stop path finished')
+        self.assertTrue((self.tmp / 'holder-0' / 'stopped').exists())
+        self.assertEqual(self.last_file()['outcome'], 'ok')
+
+    def test_holder_that_ignores_term_is_killed_with_its_agent(self):
+        self.write_conf(STALE_WAIT_SEC=1)
+        holder = self.hold_lock(deadline_offset=-60, mode='ignore-term-with-agent')
+        agent = int((self.tmp / 'holder-0' / 'agent.pid').read_text())
+        try:
+            self.standing()
+            r = self.run_pass()
+            self.assertEqual(r.code, 0, r.out + r.err)
+            self.assertTrue(self.wait_dead(holder.pid), 'stale holder still alive')
+            self.assertTrue(self.wait_dead(agent), 'orphaned agent still alive')
+            self.assertEqual(self.last_file()['outcome'], 'ok')
+        finally:
+            try:
+                os.killpg(agent, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
 
     def test_gate_reports_a_stale_holder_but_never_terminates_it(self):
         holder = self.hold_lock(deadline_offset=-60)
@@ -2161,6 +2212,22 @@ class SignalTests(CuratorCase):
 
     def test_sigint(self):
         self.assert_stopped(self.interrupt(signal.SIGINT))
+
+    def test_sigterm_during_the_claim_call_still_releases_the_granted_claim(self):
+        self.update_dibs(claim_sleep=2)
+        started = time.time()
+        proc = self.start('run', '--pass', 'light')
+        end = time.time() + 20
+        while time.time() < end and not (self.fakes / 'claiming').exists():
+            time.sleep(0.05)
+        self.assertTrue((self.fakes / 'claiming').exists(), 'claim call never started')
+        proc.send_signal(signal.SIGTERM)
+        r = self.finish(proc, started, timeout=60)
+        self.assertEqual(r.code, 3, r.out + r.err)
+        self.assertEqual(len(self.dibs_calls('todo:agent:claim')), 1)
+        self.assertEqual(self.claude_calls(), [])
+        self.assertEqual(self.last_file()['outcome'], 'stopped by signal')
+        self.assert_released(r, 'stopped by signal')
 
     def test_lock_is_free_after_a_signal(self):
         self.interrupt(signal.SIGTERM)

@@ -170,8 +170,9 @@ Configuration lives in `ai/curator/`:
   "nothing to do", so no model starts.
 
 The gate, in order: the lock `~/.local/state/curator/curator.lock` (it records the holder's pid,
-start and deadline; a holder past its own deadline whose process is still that curator run is
-terminated, per skill resource-cleanup), the pass's minimum interval,
+start and deadline; a holder past its own deadline whose process is still that curator run gets TERM
+and `STALE_WAIT_SEC` seconds from `curator.conf`, default 60, to finish its own stop path, then KILL
+for it and its agent's process group, per skill resource-cleanup), the pass's minimum interval,
 `sessioneer --list` (any session not `idle` or `blocked` blocks; sessions tagged `curator` or named
 `[curator]...` are ignored), recent transcript activity, the precheck, then the first candidate of
 the pass tier whose live profile quota is below `QUOTA_GO_MAX` from skill session-flow
@@ -195,7 +196,8 @@ one (a launcher can silently ignore `--model`; no init event means "model not ve
 timeout, or on a model mismatch,
 heartbeats the claim, and copies the stream-json output to `~/.local/state/curator/runs/<run id>.jsonl` (stderr to
 `<run id>.stderr`). A SIGTERM from systemd (stop or `TimeoutStartSec`) ends the run the same way:
-the agent's process group is killed and the report and release still happen.
+the agent's process group is killed and the report and release still happen. A signal during the claim
+call waits until the claim returns, so a granted claim is always released.
 Afterwards a changed `rule` record marks the run not ok (tool rules cannot block a Dibs edit, so it is
 detected instead). One report comment goes on `Curator runs` (outcome, model verified, cost, quota
 before and after, other models in the usage totals, pass summary), the claim is released on every path, and
