@@ -10,6 +10,8 @@ Intent notes:
  - every counted prompt updates the timestamp (so a prompt right after a recap is silent);
  - prompts starting `[sessioneer peer:` or `<task-notification>` neither trigger nor update the timestamp,
    and as a session's first prompt they do not create state;
+ - prompts starting (after whitespace) with `/` or `<` also neither count nor trigger;
+ - state writes are atomic (no leftover temp files); an empty existing state file acts like a missing timestamp;
  - sessions are independent; garbage or incomplete stdin exits 0 silently.
 RECAP_GAP_NOW (epoch seconds) replaces the clock so no test sleeps. HOME is a temp dir; no real state is touched.
 Assumptions not stated by the Contract: see the report (unset RECAP_GAP_MIN with the conf file as source is
@@ -162,6 +164,39 @@ class RecapGapHookTest(unittest.TestCase):
     def test_task_notification_as_first_prompt_creates_no_state(self):
         self.assert_silent(self.prompt('<task-notification>x', now=T0))
         self.assertEqual(self.state_files(), [])
+
+    def test_slash_and_angle_prompts_do_not_trigger_or_update(self):
+        for text in ('/clear', '  /model opus', '<local-command-stdout>x', '\n <foo>'):
+            with self.subTest(text=text):
+                self.setUp()
+                self.prompt(now=T0)
+                self.assert_silent(self.prompt(text, now=T0 + 300 * MIN))
+                self.assert_recap(self.prompt('real prompt', now=T0 + 301 * MIN))
+
+    def test_slash_prompt_as_first_prompt_creates_no_state(self):
+        self.assert_silent(self.prompt('/help', now=T0))
+        self.assert_silent(self.prompt(' <x>', now=T0))
+        self.assertEqual(self.state_files(), [])
+
+    def test_slash_in_the_middle_still_counts(self):
+        self.prompt(now=T0)
+        self.assert_recap(self.prompt('run /clear then <x>', now=T0 + 300 * MIN))
+
+    # --- atomic state ---
+    def test_no_temp_files_left_after_runs(self):
+        for i in range(4):
+            self.prompt(now=T0 + i * MIN)
+        self.prompt(now=T0 + 500 * MIN)
+        self.assertEqual(len(self.state_files()), 1)
+        self.assertEqual(len(list(self.state.iterdir())), 1)
+
+    def test_empty_state_file_acts_like_missing_timestamp(self):
+        self.prompt(now=T0)
+        for p in self.state_files():
+            p.write_text('')
+        self.assert_silent(self.prompt(now=T0 + 500 * MIN))
+        self.assertEqual(len(self.state_files()), 1)
+        self.assert_recap(self.prompt(now=T0 + 700 * MIN))
 
     def test_marker_in_the_middle_still_counts(self):
         self.prompt(now=T0)

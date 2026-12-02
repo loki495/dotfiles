@@ -2,22 +2,31 @@
 """PreToolUse hook for AskUserQuestion: requires a decision brief and keeps low-stakes choices off the user.
 
 A question needs Where:, Decide:, Why:, Reversible: (yes, low stakes | yes, high stakes | no) and No answer:;
-each question needs a (Recommended) option and every option description needs Next:.
+each question needs a (Recommended) option and every option description needs Next:. Markers must start a line.
 Missing parts deny the call; after two consecutive such denials in a session the third call is allowed with a
-warning. A call with a reversible low-stakes question (no risky word) is denied with an instruction to take the
-recommended option and note `Decided by default:`; that deny never counts toward the fail-open.
-State lives in BRIEF_STATE_DIR (default ~/.local/state/decision-brief/). Always exits 0.
+warning. The count restarts when the last denial is over 30 minutes old (BRIEF_NOW, epoch seconds, replaces the
+clock for tests). A missing or empty session_id is never counted and writes no state.
+A call with a reversible low-stakes question (`yes, low stakes` or `yes, low-stakes`) is denied with an instruction
+to take the recommended option and note `Decided by default:`, unless a risky word stem (matched at a word start,
+any suffix) appears in the question text or any option label or description; that deny never counts toward the
+fail-open. State lives in BRIEF_STATE_DIR (default ~/.local/state/decision-brief/), written atomically.
+Always exits 0.
 """
 import hashlib
 import json
 import os
 import re
 import sys
+import tempfile
+import time
 
 MARKERS = ('Where:', 'Decide:', 'Why:', 'No answer:')
-REVERSIBLE = re.compile(r'reversible:\s*(yes, low stakes|yes, high stakes|no)\b', re.I)
-RISKY = re.compile(r'\b(push|force|delete|remove|rewrite|rebase|reset|send|email|sms|charge|deploy|publish|production)\b', re.I)
+REVERSIBLE = re.compile(r'(?m)^\s*reversible:\s*(yes, low[ -]stakes|yes, high stakes|no)\b', re.I)
+RISKY = re.compile(r'\b(push|forc|delet|remov|rewrit|rebas|reset|send|sent|email|sms|charg|deploy|publish|prod|drop|'
+                   r'truncat|wip|overwrit|destroy|kill|merg|migrat|purg|revok|credential|secret|token|password|dns|'
+                   r'notif|post|upload|pay|release|archiv)', re.I)
 FAIL_OPEN_AFTER = 2
+DECAY_SECONDS = 30 * 60
 
 
 def state_path(session):
@@ -25,21 +34,43 @@ def state_path(session):
     return base, os.path.join(base, hashlib.sha1(session.encode('utf-8', 'replace')).hexdigest())
 
 
+def now():
+    try:
+        return int(float(os.environ['BRIEF_NOW']))
+    except (KeyError, ValueError):
+        return int(time.time())
+
+
 def read_count(path):
+    """Return the denial count, or 0 when missing, empty, corrupt or older than DECAY_SECONDS."""
     try:
         with open(path, encoding='utf-8') as handle:
-            return max(0, int(handle.read().strip()))
-    except (OSError, ValueError):
+            fields = handle.read().split()
+        count, stamp = int(fields[0]), int(fields[1])
+    except (OSError, ValueError, IndexError):
         return 0
+    if now() - stamp > DECAY_SECONDS:
+        return 0
+    return max(0, count)
 
 
 def write_count(base, path, count):
+    temp = None
     try:
         os.makedirs(base, exist_ok=True)
-        with open(path, 'w', encoding='utf-8') as handle:
-            handle.write(str(count))
+        handle, temp = tempfile.mkstemp(dir=base, prefix='.tmp-')
+        with os.fdopen(handle, 'w', encoding='utf-8') as out:
+            out.write(f'{count} {now()}')
+        os.replace(temp, path)
+        temp = None
     except OSError:
         pass
+    finally:
+        if temp:
+            try:
+                os.unlink(temp)
+            except OSError:
+                pass
 
 
 def text_of(value):
@@ -48,8 +79,7 @@ def text_of(value):
 
 def missing_parts(question):
     text = text_of(question.get('question'))
-    lowered = text.lower()
-    missing = [marker for marker in MARKERS if marker.lower() not in lowered]
+    missing = [m for m in MARKERS if not re.search(r'(?m)^\s*' + re.escape(m), text, re.I)]
     if not REVERSIBLE.search(text):
         missing.append('Reversible: (yes, low stakes | yes, high stakes | no)')
     options = question.get('options')
@@ -64,7 +94,14 @@ def missing_parts(question):
 def eligible(question):
     text = text_of(question.get('question'))
     match = REVERSIBLE.search(text)
-    return bool(match) and match.group(1).lower() == 'yes, low stakes' and not RISKY.search(text)
+    if not match or not match.group(1).lower().startswith('yes, low'):
+        return False
+    options = question.get('options')
+    parts = [text]
+    for option in options if isinstance(options, list) else []:
+        if isinstance(option, dict):
+            parts += [text_of(option.get('label')), text_of(option.get('description'))]
+    return not RISKY.search('\n'.join(parts))
 
 
 def name_of(question, index):
@@ -92,21 +129,23 @@ def main():
         return
     questions = [q for q in questions if isinstance(q, dict)]
     session = data.get('session_id')
-    base, path = state_path(session if isinstance(session, str) and session else 'unknown')
+    tracked = isinstance(session, str) and bool(session)
+    base, path = state_path(session) if tracked else (None, None)
 
     problems = []
     for index, question in enumerate(questions):
         missing = missing_parts(question)
         if missing:
             problems.append(f'{name_of(question, index)}: {"; ".join(missing)}')
-    count = read_count(path)
+    count = read_count(path) if tracked else 0
     if problems:
-        if count >= FAIL_OPEN_AFTER:
+        if tracked and count >= FAIL_OPEN_AFTER:
             write_count(base, path, 0)
             emit('', additionalContext='The decision brief check let this AskUserQuestion through after two denials. '
                  'It still lacked: ' + ' | '.join(problems) + '. Write the full brief next time.')
             return
-        write_count(base, path, count + 1)
+        if tracked:
+            write_count(base, path, count + 1)
         emit('deny', permissionDecisionReason='The question lacks brief parts. Add and ask again. Missing: ' + ' | '.join(problems))
         return
 
@@ -117,7 +156,8 @@ def main():
             'Take the recommended option for each, continue, and add a line `Decided by default:` to your reply '
             'naming the choice and why. Ask only the remaining questions, if any.'))
         return
-    write_count(base, path, 0)
+    if tracked:
+        write_count(base, path, 0)
 
 
 if __name__ == '__main__':

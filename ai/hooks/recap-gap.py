@@ -3,17 +3,20 @@
 
 State is one timestamp per session in RECAP_GAP_STATE_DIR (default ~/.local/state/recap-gap/).
 The gap threshold is RECAP_GAP_MIN (env), else RECAP_GAP_MIN in session-flow/thresholds.conf, else 120 minutes.
-RECAP_GAP_NOW (epoch seconds) replaces the clock for tests. Always exits 0.
+RECAP_GAP_NOW (epoch seconds) replaces the clock for tests. Prompts starting (after whitespace) with `/`, `<` or
+`[sessioneer peer:` neither count nor trigger. State writes are atomic; an empty state file acts as missing.
+Always exits 0.
 """
 import hashlib
 import json
 import os
 import re
 import sys
+import tempfile
 import time
 
 DEFAULT_MIN = 120
-SKIP_PREFIXES = ('[sessioneer peer:', '<task-notification>')
+SKIP_PREFIXES = ('[sessioneer peer:', '/', '<')
 CONTEXT = ('The user returned after a long idle gap. Start your reply with a 3-line recap: '
            'goal, where we stopped, what is pending. Then answer the prompt.')
 CONF = os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'skills', 'session-flow', 'thresholds.conf')
@@ -61,12 +64,22 @@ def read_last(path):
 
 
 def write_last(base, path, stamp):
+    temp = None
     try:
         os.makedirs(base, exist_ok=True)
-        with open(path, 'w', encoding='utf-8') as handle:
-            handle.write(str(stamp))
+        handle, temp = tempfile.mkstemp(dir=base, prefix='.tmp-')
+        with os.fdopen(handle, 'w', encoding='utf-8') as out:
+            out.write(str(stamp))
+        os.replace(temp, path)
+        temp = None
     except OSError:
         pass
+    finally:
+        if temp:
+            try:
+                os.unlink(temp)
+            except OSError:
+                pass
 
 
 def main():

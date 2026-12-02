@@ -662,16 +662,23 @@ All projects:
   `~/.local/state/recap-gap/` (`RECAP_GAP_STATE_DIR` overrides). When a prompt arrives at least
   `RECAP_GAP_MIN` minutes (default 120, `thresholds.conf`) after the previous one, it injects "start your
   reply with a 3-line recap (goal, where we stopped, what is pending)". The first prompt, peer messages
-  (`[sessioneer peer:`) and task notifications neither trigger nor count. Always exits 0. Test:
-  `tests/test_recap_gap_hook.py`.
+  (`[sessioneer peer:`), task notifications and any prompt starting (after whitespace) with `/` or `<`
+  neither trigger nor count, and write no state. State writes are atomic, and an empty state file acts as
+  a missing timestamp. A prompt that another hook blocks and the user resubmits counts as the last prompt,
+  so that recap is skipped (known limitation). Always exits 0. Test: `tests/test_recap_gap_hook.py`.
 - **Decision brief** (`hooks/decision-brief.py`, PreToolUse on AskUserQuestion): denies a question that
-  lacks `Where:`, `Decide:`, `Why:`, `Reversible:` (`yes, low stakes`, `yes, high stakes` or `no`) or
-  `No answer:`, a `(Recommended)` option, or `Next:` in every option description, and names what is
-  missing. It allows the call after two consecutive denials in a session (state under
-  `~/.local/state/decision-brief/`, `BRIEF_STATE_DIR` overrides). When every question is
-  `Reversible: yes, low stakes` and none mentions push, force, delete, remove, rewrite, rebase, reset,
-  send, email, SMS, charge, deploy, publish or production, it denies with an instruction to take the
-  recommended option and log a `Decided by default:` comment. Test: `tests/test_decision_brief_hook.py`.
+  lacks `Where:`, `Decide:`, `Why:`, `Reversible:` (`yes, low stakes` or `yes, low-stakes`,
+  `yes, high stakes` or `no`) or `No answer:` (each at the start of a line), a `(Recommended)` option, or
+  `Next:` in every option description, and names what is missing. It allows the call after two consecutive
+  denials in a session; the count restarts when the last denial is over 30 minutes old (`BRIEF_NOW`
+  overrides the clock for tests). A missing or empty `session_id` is never counted and writes no state
+  (state is atomic, under `~/.local/state/decision-brief/`, `BRIEF_STATE_DIR` overrides). When every
+  question is `Reversible: yes, low stakes` and the question text or any option label or description has no
+  risky word stem (matched at a word start with any suffix: push, forc, delet, remov, rewrit, rebas, reset,
+  send, sent, email, sms, charg, deploy, publish, prod, drop, truncat, wip, overwrit, destroy, kill, merg,
+  migrat, purg, revok, credential, secret, token, password, dns, notif, post, upload, pay, release, archiv),
+  it denies with an instruction to take the recommended option and log a `Decided by default:` comment.
+  Test: `tests/test_decision_brief_hook.py`.
 - **Context budget** (`hooks/context-budget.sh`, UserPromptSubmit): reads its numbers from
   `ai/skills/session-flow/thresholds.conf` (the single thresholds file of the `session-flow` skill; the
   `CLAUDE_CTX_BUDGET`, `CLAUDE_CTX_IDLE_MIN` and `CLAUDE_CTX_IDLE_FLOOR` variables override it). Over

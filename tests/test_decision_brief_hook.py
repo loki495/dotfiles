@@ -9,9 +9,13 @@ Intent notes:
    allowed with a warning in additionalContext; a valid call resets the counter; sessions are independent;
  - reversible defaults: every question `Reversible: yes, low stakes` and none excluded: deny with a reason
    telling the agent not to ask, take the recommended option and add `Decided by default:`; mixed call: deny
-   naming the eligible questions; a question mentioning push, force, delete, remove, rewrite, rebase, reset,
-   send, email, SMS, charge, deploy, publish or production (word, case-insensitive) is excluded; the eligible
-   deny never counts toward fail open;
+   naming the eligible questions; a risky stem (push, forc, delet, remov, ... see RISKY below) at a word start
+   with any suffix, in the question text or any option label or description (case-insensitive), excludes the
+   question; the eligible deny never counts toward fail open;
+ - `yes, low-stakes` (hyphen) is accepted like `yes, low stakes`;
+ - fail-open counter decays: a missing-parts denial older than 30 minutes (BRIEF_NOW epoch override) restarts it;
+ - a missing or empty session_id is never counted and never writes state; the denial still happens;
+ - markers must start a line (after optional whitespace): `somewhere:` is not `Where:`;
  - a fully valid, non-eligible call is allowed silently.
 BRIEF_STATE_DIR and HOME are temp dirs; nothing real is touched.
 """
@@ -28,7 +32,10 @@ HOOK = Path(__file__).resolve().parents[1] / 'ai' / 'hooks' / 'decision-brief.py
 
 def question(where='the hooks', decide='which name to use', why='both work', rev='no', no_answer='keep the old name',
              extra='', header='Name', options=None, multi=False):
-    text = (f'Where: {where}. Decide: {decide}. Why: {why}. Reversible: {rev}. No answer: {no_answer}. {extra}').strip()
+    lines = [f'Where: {where}.', f'Decide: {decide}.', f'Why: {why}.', f'Reversible: {rev}.', f'No answer: {no_answer}.']
+    if extra:
+        lines.append(extra)
+    text = '\n'.join(lines)
     if options is None:
         options = [{'label': 'Alpha (Recommended)', 'description': 'Use alpha. Next: I rename the files.'},
                    {'label': 'Beta', 'description': 'Use beta. Next: I keep the files.'}]
@@ -37,8 +44,8 @@ def question(where='the hooks', decide='which name to use', why='both work', rev
 
 def without(q, marker):
     q = dict(q)
-    parts = [p for p in q['question'].split('. ') if not p.lower().startswith(marker.lower())]
-    q['question'] = '. '.join(parts)
+    parts = [p for p in q['question'].split('\n') if not p.lower().startswith(marker.lower())]
+    q['question'] = '\n'.join(parts)
     return q
 
 
@@ -213,21 +220,111 @@ class DecisionBriefHookTest(unittest.TestCase):
         self.deny_reason(self.ask(question(rev='yes, low stakes')))
         self.assert_allowed_with_warning(self.ask(bad))
 
-    def test_excluded_words_make_a_question_ineligible(self):
-        words = ['push', 'force', 'delete', 'remove', 'rewrite', 'rebase', 'reset', 'send', 'email', 'SMS', 'charge',
-                 'deploy', 'publish', 'production']
-        for word in words:
+    RISKY = ['push', 'forc', 'delet', 'remov', 'rewrit', 'rebas', 'reset', 'send', 'sent', 'email', 'sms', 'charg',
+             'deploy', 'publish', 'prod', 'drop', 'truncat', 'wip', 'overwrit', 'destroy', 'kill', 'merg', 'migrat',
+             'purg', 'revok', 'credential', 'secret', 'token', 'password', 'dns', 'notif', 'post', 'upload', 'pay',
+             'release', 'archiv']
+
+    def test_excluded_stems_make_a_question_ineligible(self):
+        for word in self.RISKY:
             with self.subTest(word=word):
                 q = question(decide=f'whether to {word} it', rev='yes, low stakes')
+                self.assert_silent(self.ask(q, session=f's-{word}'))
+
+    def test_excluded_stems_match_with_suffixes(self):
+        for word in ('pushing', 'pushed', 'deletes', 'removed', 'sends', 'deployed', 'publishing', 'forced', 'emails',
+                     'charged', 'migrations', 'production', 'archived', 'Secrets', 'DNS'):
+            with self.subTest(word=word):
+                q = question(decide=f'about {word} now', rev='yes, low stakes')
                 self.assert_silent(self.ask(q, session=f's-{word}'))
 
     def test_excluded_word_match_is_case_insensitive(self):
         self.assert_silent(self.ask(question(why='This touches PRODUCTION data', rev='yes, low stakes')))
 
-    def test_excluded_word_in_option_text_only_does_not_exclude(self):
+    def test_stem_matches_only_at_word_start(self):
+        q = question(decide='whether to use the compost layout', rev='yes, low stakes')
+        self.assertIn('Decided by default:', self.deny_reason(self.ask(q)))
+
+    def test_excluded_word_in_option_description_excludes(self):
         q = question(rev='yes, low stakes', options=[{'label': 'Alpha (Recommended)', 'description': 'Delete it. Next: delete.'},
                                                      {'label': 'Beta', 'description': 'Next: keep.'}])
-        self.assertIn('Decided by default:', self.deny_reason(self.ask(q)))
+        self.assert_silent(self.ask(q))
+
+    def test_excluded_word_in_option_label_excludes(self):
+        q = question(rev='yes, low stakes', options=[{'label': 'Alpha (Recommended)', 'description': 'Next: a.'},
+                                                     {'label': 'Force push', 'description': 'Next: b.'}])
+        self.assert_silent(self.ask(q))
+
+    def test_risky_option_does_not_hide_missing_parts(self):
+        q = without(question(rev='yes, low stakes', options=[{'label': 'Alpha (Recommended)', 'description': 'Delete it. Next: x.'},
+                                                              {'label': 'Beta', 'description': 'Next: y.'}]), 'Why:')
+        self.assertIn('why:', self.deny_reason(self.ask(q)).lower())
+
+    def test_hyphenated_low_stakes_is_accepted_as_eligible(self):
+        self.assertIn('Decided by default:', self.deny_reason(self.ask(question(rev='yes, low-stakes'))))
+
+    # --- fail-open decay ---
+    def ask_at(self, now, *questions, session='s1'):
+        self.env['BRIEF_NOW'] = str(now)
+        return self.ask(*questions, session=session)
+
+    def test_counter_restarts_after_thirty_minutes(self):
+        bad = without(question(), 'Why:')
+        t0 = 1_800_000_000
+        self.deny_reason(self.ask_at(t0, bad))
+        self.deny_reason(self.ask_at(t0 + 10, bad))
+        self.deny_reason(self.ask_at(t0 + 31 * 60, bad))
+        self.deny_reason(self.ask_at(t0 + 31 * 60 + 5, bad))
+        self.assert_allowed_with_warning(self.ask_at(t0 + 31 * 60 + 10, bad))
+
+    def test_third_denial_within_thirty_minutes_still_opens(self):
+        bad = without(question(), 'Why:')
+        t0 = 1_800_000_000
+        self.deny_reason(self.ask_at(t0, bad))
+        self.deny_reason(self.ask_at(t0 + 10 * 60, bad))
+        self.assert_allowed_with_warning(self.ask_at(t0 + 25 * 60, bad))
+
+    def test_stale_denials_never_open_when_spaced_out(self):
+        bad = without(question(), 'Why:')
+        t0 = 1_800_000_000
+        for i in range(5):
+            self.deny_reason(self.ask_at(t0 + i * 31 * 60, bad))
+
+    def test_decay_is_measured_from_the_last_denial(self):
+        bad = without(question(), 'Why:')
+        t0 = 1_800_000_000
+        self.deny_reason(self.ask_at(t0, bad))
+        self.deny_reason(self.ask_at(t0 + 20 * 60, bad))
+        self.assert_allowed_with_warning(self.ask_at(t0 + 45 * 60, bad))
+
+    # --- missing session id ---
+    def test_missing_or_empty_session_id_never_fails_open_and_writes_nothing(self):
+        bad = without(question(), 'Why:')
+        for sid in (None, ''):
+            with self.subTest(session_id=sid):
+                payload = {'hook_event_name': 'PreToolUse', 'tool_name': 'AskUserQuestion', 'tool_input': {'questions': [bad]}}
+                if sid is not None:
+                    payload['session_id'] = sid
+                for _ in range(4):
+                    self.assertIn('why:', self.deny_reason(self.run_hook(payload)).lower())
+                state = Path(self.env['BRIEF_STATE_DIR'])
+                self.assertEqual([p for p in state.rglob('*') if p.is_file()] if state.exists() else [], [])
+
+    # --- marker position ---
+    def test_marker_must_start_a_line(self):
+        q = question()
+        q['question'] = q['question'].replace('Where:', 'somewhere:')
+        self.assertIn('where:', self.deny_reason(self.ask(q)).lower())
+
+    def test_marker_mid_line_is_not_accepted(self):
+        q = question()
+        q['question'] = q['question'].replace('\nWhy:', ' Why:')
+        self.assertIn('why:', self.deny_reason(self.ask(q)).lower())
+
+    def test_indented_marker_is_accepted(self):
+        q = question()
+        q['question'] = '\n'.join('   ' + line for line in q['question'].split('\n'))
+        self.assert_silent(self.ask(q))
 
     def test_mixed_call_denies_and_names_the_eligible_question(self):
         eligible = question(header='EligibleOne', rev='yes, low stakes')
