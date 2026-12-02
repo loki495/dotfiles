@@ -528,6 +528,60 @@ RULES = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(RULES)
 
 
+def repo_name(directory):
+    try:
+        p = subprocess.run(['git', '-C', directory, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+                           capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    common = p.stdout.strip().rstrip('/')
+    if p.returncode != 0 or not common:
+        return ''
+    if common.endswith('/.git'):
+        return os.path.basename(os.path.dirname(common))
+    return os.path.basename(common).removesuffix('.git')
+
+
+def short_goal(goal, limit=50):
+    goal = ' '.join(goal.split())
+    if len(goal) <= limit:
+        return goal
+    cut = goal[:limit + 1]
+    head = cut[:cut.rfind(' ')] if ' ' in cut else goal[:limit]
+    return head.rstrip(' ,;:-') or goal[:limit]
+
+
+def auto_name(goal, issue, cwd):
+    """Rename the Sessioneer session after a work line; never blocks, silent on any failure."""
+    me = os.environ.get('SESSIONEER_SELF')
+    if not me:
+        return
+    try:
+        binary = os.environ.get('SESSIONEER_BIN') or 'sessioneer'
+        state_dir = Path(os.environ.get('AUTO_NAME_STATE_DIR') or Path.home() / '.local/state/auto-name')
+        state = state_dir / re.sub(r'[^A-Za-z0-9_.-]', '_', me)
+        try:
+            stored = state.read_text()
+        except OSError:
+            stored = ''
+        shown = subprocess.run([binary, '--show', me, '--json'], capture_output=True, text=True, timeout=5)
+        if shown.returncode != 0:
+            return
+        title = json.loads(shown.stdout).get('custom_title') or ''
+        if not isinstance(title, str) or (title and (issue == 'none' or title != stored)):
+            return
+        name = f'{repo_name(cwd) or "session"} · {short_goal(goal)}'
+        if name == title:
+            return
+        done = subprocess.run([binary, '--session', me, '--set-name', name], capture_output=True, text=True, timeout=5)
+        if done.returncode != 0:
+            return
+        state_dir.mkdir(parents=True, exist_ok=True)
+        state.write_text(name)
+    except Exception:
+        return
+
+
 def process_work_claim(s, held, index, issue, description, types):
     if issue == 'new':
         key = hashlib.sha256(f'{s.id}\nwork\n{index}'.encode()).hexdigest()[:24]
@@ -574,6 +628,7 @@ def guard(data):
                 s.leave_breadcrumb()
                 held = held_before if held_before is not None else s.held()
                 notices, rule_texts, hold, line_types = [], [], False, []
+                named = None
                 for index, issue, description, types in lines:
                     if issue == 'none':
                         s.untrack()
@@ -592,6 +647,7 @@ def guard(data):
                         notices.append(f'Dibs task {issue} claimed for this session.' +
                                        (f' Capability token for MCP calls on this claim (todo_complete, todo_release, todo_comment): {token}' if token else ''))
                         s.state['denials'] = 0
+                    named = (issue, description)
                     line_types.extend(types.split('+'))
                     rules = RULES.rules_for_types(types.split('+'), s.id, data.get('agent_id'), data.get('tool_use_id'))
                     if rules:
@@ -602,6 +658,8 @@ def guard(data):
                             hold = True
                     s.state['work_index'] = index
                     s.save()
+                if named:
+                    auto_name(named[1], named[0], s.cwd)
                 lessons = RULES.lessons_for_types(
                     line_types, s.id, data.get('agent_id'), s.cwd,
                     notices + rule_texts + ['; '.join(s.warns), RULES.LATE]) if line_types else []

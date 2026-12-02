@@ -571,6 +571,16 @@ All projects:
   on the current branch (or `sha="none: …"`) and a summary. Each line applies once, so a re-sent block
   is safe; a refused line blocks the stop once with the reason. `DIBS_BLOCK_DRY_RUN=1` reports without
   writing; `DIBS_CLI` overrides the CLI (tests).
+- **Automatic names** (`dibs-block.py guard`): after a work line (`<id>`, `new`, or `none`) the hook
+  renames the Sessioneer session to `<repo> · <goal>`, the repo name taken from the git common dir and
+  the goal cut at about 50 characters on a word boundary. It reads `sessioneer --show <SESSIONEER_SELF>
+  --json` and renames with `--set-name` only when `custom_title` is empty or absent, or equals the name
+  the hook stored last; a `none` line renames only while `custom_title` is empty. A name set by hand
+  or by a launcher (including `[worker]` titles) is never touched. The last name per session is stored
+  in `~/.local/state/auto-name/` (`AUTO_NAME_STATE_DIR`), and a failed rename stores nothing, so it is
+  retried. `SESSIONEER_BIN` picks the binary; without `SESSIONEER_SELF` the hook does nothing. Calls
+  time out after 5 s and every failure is silent, so the hook never blocks. It needs a Sessioneer whose
+  `--show --json` output has `custom_title`; restart the host agent after updating Sessioneer.
 - **Claim required** (`dibs-block.py guard`, PreToolUse on all tools): write
   `[work <id, new or none> | <description> | <type>]` on its own line before related changes.
   Types are `code`, `tests`, `docs`, `git`, `db`, `live-site`, `dibs`, `infra`, and
