@@ -181,13 +181,14 @@ Do:
 2. State production SQL/migrations separately; local execution proves nothing about production. Known-stale repositories/branches must only read real third-party APIs.
 3. For personal/local-only projects without production, assume local data current unless project docs say otherwise.
 
-## 930@5 Rule: Ask unresolved questions through the available question tool
+## 930@6 Rule: Ask unresolved questions through the available question tool
 When: A decision remains after checking records/code and sensible defaults, or you would propose continuing in a new session.
 Do:
 1. Use an available question tool as its instructions permit; explain the decision once, give concrete options, and put a marked recommended choice first.
 2. Never leave a question or a continue-in-a-new-session offer as plain text such as "waiting for you to pick"; in Sessioneer the tool call appears as a prompt band. Only when no usable tool exists, number questions at the reply’s end. Resolve required uncertainty; state defaults instead of asking answerable questions.
 3. A proposal to continue in a new session is a question that offers to launch it (recommended: launch now); on yes, launch it with `sessioneer --rotate` after releasing claims. Claude’s stop gate blocks a `Continue in a different session:` ending with no question in the turn and no launch in the session; Codex, agy and opencode have no such gate and follow this text.
-4. Ask before writing a handoff while quota allows; at the carry quota limit in `session-flow` thresholds, carry the open questions in the handoff and the receiver asks them. Answers already given go under Decisions made.
+4. Decision brief: every question carries, one per line, `Where:` (1 line on where we are), `Decide:`, `Why:` (why the recommended option), `Reversible:` (`yes, low stakes`, `yes, high stakes` or `no`) and `No answer:` (what happens without an answer); the recommended option's label ends `(Recommended)`; every option description starts with `Next:` (what happens next). The `decision-brief` hook denies a question missing a part. A question marked `Reversible: yes, low stakes` is not asked: take the recommended option and add a `Decided by default:` comment (question, option, why) on the claimed task, or say it in the reply. Never default a question that touches push, force, delete, remove, rewrite, rebase, reset, send, email, SMS, charge, deploy, publish, production or other real-world-visible actions; the hook asks those normally.
+5. Ask before writing a handoff while quota allows; at the carry quota limit in `session-flow` thresholds, carry the open questions in the handoff and the receiver asks them. Answers already given go under Decisions made.
 
 ## 1077@3 Rule: Ask about optional work after finishing the request
 When: A rule suggests work beyond the requested scope.
@@ -208,11 +209,11 @@ Do:
 2. Start each job with `env -i HOME=/home/andres PATH=/home/andres/.local/bin:/usr/local/bin:/usr/bin`, use absolute paths and log output.
 3. Report the `atq` job id/time in the reply and task. Use the skill’s short-wait alternatives when appropriate.
 
-## 1226@9 Rule: End every final reply with a session status
+## 1226@10 Rule: End every final reply with a session status
 When: Ending any FINAL reply, including workers.
 Do:
 1. End with exactly one: “Safe to archive this session.” / “Continue in this session: <what and why>.” / “Continue in a different session: <which and why>.” / “Waiting on Andres: <input needed>.” / “Waiting on other work: <what and when>.” / “All planned work is done.”
-2. Follow status, question, claim, cleanup and handoff checks in `orchestrator-worker/work-tracking.md`; relay worker verdicts.
+2. Optionally put one line `Now: <one sentence on the current activity>` directly above the status line. Follow status, question, claim, cleanup and handoff checks in `orchestrator-worker/work-tracking.md`; relay worker verdicts.
 3. Before a `Continue in a different session` status, follow the ROTATE steps in skill `session-flow`: ask with the question tool, file the handoff, release every claim, launch the receiver, archive this session. Before `Safe to archive` or `All planned work is done`, archive the sessions you spawned. Never leave it holding claims.
 
 ## 1229@4 Rule: Batch independent Dibs operations and check completeness
