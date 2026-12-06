@@ -56,11 +56,19 @@ fi
 decision=$(timeout 3 "${SESSIONEER_BIN:-sessioneer}" --next "${SESSIONEER_SELF:-$session}" --json 2>/dev/null)
 state=$(jq -r '.state // empty' <<<"$decision" 2>/dev/null)
 why=$(jq -r '.why // empty' <<<"$decision" 2>/dev/null)
+trigger=$(jq -r '.trigger // empty' <<<"$decision" 2>/dev/null)
 if [[ -n $state ]]; then
   case "$state" in
-    ROTATE|PARK)
+    WARM_TIGHT|CHECKPOINT|ROTATE|PARK)
+      if [[ $trigger == quota ]]; then
+        guidance="Per skill session-flow (state ${state}): ${why:-no reason given}. Checkpoint before quota is exhausted and follow Automatic quota handoffs. Continuation of existing authorized work does not need another launch question. Preserve the required model tier, effort, tools and permissions; release claims before launching a capable eligible receiver, or park if none fits."
+      elif [[ $state == ROTATE || $state == PARK ]]; then
+        guidance="Per skill session-flow (state ${state}): ${why:-no reason given}. Context can mask simultaneous quota pressure in the CLI decision: check live quota first and follow Automatic quota handoffs if quota is tight. For a context-only rotation, finish the current step, then ask with AskUserQuestion whether to rotate to a fresh session (/rotate). Do not offer it as plain text. /clear is also available after the rotation."
+      else
+        exit 0
+      fi
       jq -n --arg m "Flow decision ${state}: ${why:-no reason given}." \
-        --arg c "Per skill session-flow (state ${state}): ${why:-no reason given}. Finish the current step, then ask with AskUserQuestion whether to rotate to a fresh session (/rotate). Do not offer it as plain text. /clear is also available after the rotation." \
+        --arg c "$guidance" \
         '{systemMessage: $m, hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $c}}'
       ;;
   esac

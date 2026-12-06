@@ -263,6 +263,7 @@ python3 tests/test_rule_inject_hook.py
 python3 tests/test_dibs_block_hook.py   # stub Dibs CLI, throwaway git repo
 python3 tests/test_agent_pid.py         # isolated process-tree identity checks
 python3 tests/test_read_guard_hook.py
+python3 tests/test_quota_check_hook.py  # fake quotas and CLI; never launches an agent
 ```
 
 The full install/highlighting suite below also requires a throwaway container:
@@ -445,6 +446,13 @@ than per tool.
   `skills/session-flow/` holds the one continue, park, rotate and cleanup state table, its
   `thresholds.conf` (read by the context-budget hook), the receiver choice and the duty to archive the
   sessions you spawned; its Codex wrapper is `codex-skills/claude-import-session-flow`.
+  Quota-limited work can automatically continue across agents and eligible profiles without
+  repeating the launch question. Each receiver must meet the remaining step's required model
+  tier, effort, tools and permission constraints. Checkpoints carry those requirements and the
+  authorization through successive handoffs. An explicit wait, provider/account restriction or
+  `Auto-continue: off` takes precedence; if no capable receiver fits, the work parks. The workflow
+  uses an explicit-model fresh launch when cross-agent rotate would discard model and effort.
+  It is proactive agent behavior; an already dead source still needs an active takeover session.
 - `commands/` — `cherry-pick-to`, `commits`, `dibs`, `job-search-audit`, `project-bootstrap`, `ship`
   (commit and ship using each repo's own flow), `rotate` (asks `sessioneer --next` whether to
   continue, checkpoint, rotate, park or wait, cleans up, asks every open question, then continues
@@ -695,6 +703,14 @@ All projects:
   the rotate limit (default 250k) it warns and tells Claude to ask, with the question tool, whether to
   hand off and start a fresh session; after an idle gap (default 60 min) with context over the idle
   floor (default 100k) it blocks the prompt once; re-send to continue. Slash commands always pass through.
+  Quota warnings instead follow the authorized automatic handoff procedure, including an early
+  checkpoint at WARM_TIGHT.
+- **Quota check** (`hooks/quota-check.sh`, PreToolUse on work tools): checks Sessioneer's quota
+  decision during a turn, at most once per session per `QUOTA_CHECK_SECONDS` (default 30, in
+  `skills/session-flow/thresholds.conf`, environment override supported). Quota pressure advises
+  the agent to checkpoint and hand off to a capable model before tools become unavailable.
+  It never launches sessions itself or blocks a tool; failed or unreadable checks stay nonblocking.
+  Codex and other agents make the same checks through the shared skill without a Claude hook.
 - **Rule inject** (`hooks/rule-inject.py`; PreToolUse on Bash, file edits, Agent, the Dibs
   create/revise/claim/complete/release tools; PostToolUse on `todo_claim`; SessionStart;
   UserPromptSubmit): turns an event into trigger keys and injects the rules the key map names. Rules arriving on an allowed tool call include a notice to check that call and earlier work. The

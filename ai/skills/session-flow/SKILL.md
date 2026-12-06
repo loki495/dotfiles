@@ -25,6 +25,10 @@ did:
   (`personal` is `~/.claude`, `work` is `~/.claude-work`).
 - Whether work waits on Andres or another session, and whether a plan has more steps.
 
+Check before a long step, at step boundaries and before expensive tool batches. Claude's
+`quota-check` tool hook also warns during a turn; agents without that hook make these checks
+themselves. Do not wait for an exhausted session to write its first useful checkpoint.
+
 ## States
 
 | State | When | Do |
@@ -44,12 +48,16 @@ before acting; the model, effort and workdir follow "Choose the receiver".
 
 ## Questions
 
-Every question, and every proposal to continue in a new session, goes through the agent's question
+Quota-driven continuation of already authorized work has standing authorization. Follow
+"Automatic quota handoffs" below without asking the routine launch question again. Other
+rotation reasons and unresolved work decisions still use the question procedure here.
+
+Every unresolved question, and every rotation offer outside that authorization, goes through the agent's question
 tool (Claude: AskUserQuestion; in Sessioneer it appears as a prompt band), one decision per question,
 recommended option first. Never leave "waiting for you to pick" as plain text. Only an agent with no
 question tool uses a numbered list at the end of the reply.
 
-A proposal to continue in a new session offers to launch it (recommended: launch now); on yes, release
+A proposal outside that authorization offers to launch it (recommended: launch now); on yes, release
 claims and run `sessioneer --rotate` ("Handoff and prompt"). Claude's stop gate blocks a "Continue in a
 different session" ending that has neither the question nor a launch.
 
@@ -64,15 +72,97 @@ Used by ROTATE, `/rotate` and `/orchestrate`.
 - **Agent and model:** the highest-ranked entry that fits the work in `orchestrator-worker`,
   `model-routing.md` ("Model routing by work type"), installed, listing the model, and with quota
   room. Rank order is a preference: pick a lower entry when it fits better or spreads load. Skip an
-  agent or profile at `QUOTA_PARK` or more. Frontier, or an advanced tier that only plans or judges,
-  needs Andres's approval.
+  agent or profile at `QUOTA_PARK` or more. Record the remaining step's required tier and effort
+  before choosing: never downgrade advanced work to balanced or mechanical because quota is free.
+  An already authorized advanced step may continue on a capable advanced model. Frontier and new
+  advanced planning or judgment work still need Andres's approval.
 - **Profile (Claude only):** the account the work belongs to, `work` for the Work area or a repo of
-  the current job, else `personal`. Pass `--profile` only when it differs from this shell's
-  `CLAUDE_CONFIG_DIR`.
-- **Effort:** the tier's effort. **Mode:** `--mode auto` for a direct launch (Codex takes `plan` or
-  `full`); `--rotate` keeps the source's mode where the receiver can reproduce it. **Workdir:** the
-  repo the step names, else this one.
+  the current job, else `personal`. Pass `--profile` explicitly for a handoff so an inherited
+  `CLAUDE_CONFIG_DIR` cannot select the wrong account.
+- **Effort:** the tier's supported effort. **Mode:** preserve or narrow the source's permissions
+  while retaining the tools the step needs. Codex uses workspace-write with on-request approvals
+  when `--mode` is omitted, `plan` for read-only work, and `full` only with separate authorization.
+  Claude accepts its own modes; `auto` is not a Codex mode. **Workdir:** the repo or worktree the
+  step names, else this one.
 - Pushes, real-world actions and frontier tiers still need Andres's approval before launching.
+
+## Automatic quota handoffs
+
+Andres authorized automatic continuation between agents and eligible profiles when quota is low,
+exhausted or the current provider cannot serve the work. This covers the existing workload and
+successive receivers, not new tasks, paid fallback, frontier escalation or wider permissions.
+An explicit instruction to wait, stop, use a particular provider/account, or disable continuation
+takes precedence. A plan's explicit `Auto-continue: off` also disables automatic launching.
+Absence of that setting does not revoke this quota-specific authorization. Context-only rotations
+keep the normal question procedure unless separately authorized.
+The CLI's legacy `needs_approval: true` on quota rotations describes a routine launch offer;
+standing authorization satisfies that offer only. It never overrides a separate work/action gate.
+Context can win the CLI's `trigger` when quota is also high: inspect current quota before treating
+a context-triggered decision as context-only.
+
+1. When quota is WARM_TIGHT, finish only a safely bounded action and checkpoint. Do not start a
+   large step. At the park threshold or a confirmed provider quota failure, start no new work:
+   prepare the handoff while tools still run. Unknown or stale quota is not proof of exhaustion
+   or availability; refresh it or park with the uncertainty recorded. A code failure is not a
+   reason to retry work on another provider.
+2. Read the next work order and choose its required tier, persona, model effort, tools and
+   project/account eligibility using `model-routing.md`. Keep the original goal, accepted
+   decisions, workdir and branch/worktree. Verify the agent's model listing and live quota;
+   the `--next` receiver is an account suggestion, not a capability decision. Skip unavailable
+   models and capped accounts. A stronger permitted non-frontier model is preferable to a
+   downgrade; when no capable eligible receiver remains, file the handoff and PARK.
+3. Write the `session-handoff` comment before releasing claims. Include the required tier,
+   effort, permission constraints, failed provider/model and any unresolved questions. Record
+   automatic continuation authorization for the receiver. Finish or reconcile in-flight tools;
+   do not replay uncertain external effects. Complete or release all source claims, and check
+   for live claims or an existing replacement before starting anything. Only the source or one
+   designated takeover session launches its successor; peer observers do not race it.
+4. Use the exact-model launch path below. Announce the receiver's agent, model, effort, account,
+   workdir and reason, then launch without another routine approval question. Unanswered work
+   questions travel with the handoff; the receiver asks before any work that depends on them.
+   Permission/tool restrictions must be reproducible or stricter, and the receiver must still
+   be able to perform the step. Do not map Claude `auto` to Codex `full`: the latter removes the
+   sandbox and approval prompts. No permission setting or action approval is expanded by a handoff.
+5. Verify the launch result and replacement link, record the receiver, and stop editing the
+   transferred work. A successful process exit alone is insufficient. If the call times out or
+   the link fails after a receiver may have started, inspect `--list --json` and `--show` before
+   doing anything else. Never blindly launch again. If no safe outcome can be established, park
+   and report it. Do not retry a failed candidate repeatedly or bounce back to an exhausted account.
+
+The receiver reads the newest handoff, verifies actual model/effort and permissions before making
+changes, claims the task and re-verifies its state. If the running model is weaker than required,
+it stops before substantive work and chooses a capable receiver. It inherits this same quota
+procedure and keeps the checkpoint current so another hop can continue cold.
+
+An already exhausted or unavailable source cannot run a hook or prepare a new handoff. An active
+replacement uses `takeover` to recover the saved checkpoint and complete source conversation;
+never seize a verified live claim or assume the source's tools stopped with its model. These
+dotfiles provide agent-driven proactive handoffs, not a background watchdog for dead sessions.
+
+### Exact-model launch
+
+The current cross-agent `--rotate` refuses explicit `--model` and `--effort`; built-in plan
+auto-continue selects an account without preserving the work's tier. Do not use those paths for
+a quota handoff when they would lose the required capability. After the checks and claim release
+above, use a fresh Sessioneer launch with an explicit receiver model and supported effort:
+
+```bash
+sessioneer --agent <receiver> --model <verified-model> --effort <supported-effort> \
+  --workdir <repo-or-worktree> --replaces <source-conversation-id> \
+  --set-name <receiver-name> --tag "handoff receiver,project <name>" \
+  "Continue from the newest handoff in Dibs task <id>. Read it, verify your model/effort and permissions against its Work requirements, claim the task, re-verify State, then follow Next steps. Quota continuation of this workload is authorized under session-flow. Ask its unresolved work questions before dependent actions."
+```
+
+Pass a Claude profile explicitly. Supply the source's permission mode and tool rules only when
+the receiver can enforce them. For Codex, omitting `--mode` deliberately chooses its documented
+workspace-write sandbox with on-request approvals; `--mode plan` is read-only. `--mode full`
+requires separate authorization for that permission scope. OpenCode exposes no `--effort` or
+permission-mode flags here: omit unsupported flags only when its verified capabilities still meet
+the work requirements; otherwise skip it. Do not replace a required effort with a prompt hint.
+
+Direct launch records `--replaces` after starting the receiver, so the verification and uncertain
+launch handling above are required. Sessioneer archives only an idle, claim-free source without a
+pending question; do not kill it manually to make a handoff succeed.
 
 ## Handoff and prompt
 
@@ -103,7 +193,7 @@ Used by ROTATE, `/rotate` and `/orchestrate`.
   does this for `--handoff`. For a plan, put `Session: <agent> <conversation id>` (from `sessioneer
   --whoami`) in the step's checkpoint comment; for a prompt, in the prompt text. `--rotate` itself
   records the link, and so does a plain launch with `--replaces <this session>`.
-- Auto-continue: a plan body with its own line `Auto-continue: on` (case-insensitive; `online` or a
+- Built-in plan auto-continue: a plan body with its own line `Auto-continue: on` (case-insensitive; `online` or a
   mention in a sentence is off) lets the session start the receiver itself instead of posting an
   offer. Run `sessioneer --next --plan <id> --post --no-gates`; `--no-gates` is your affirmation that
   the plan's gates are met (checkpoint written, records current, no claims held). Only a ROTATE with
@@ -113,6 +203,8 @@ Used by ROTATE, `/rotate` and `/orchestrate`.
   outside ``` fences must say exactly `on` (an `off` or other value anywhere turns it off). It also
   needs `SESSIONEER_CLAIMS_CMD` set, and starts one receiver per source; a second call reports the
   existing receiver and posts no offer.
+  This opt-in path is separate from standing quota authorization. Its account-only receiver
+  selection is not proof of model/effort suitability; use "Exact-model launch" when needed.
 - Offer path: `sessioneer --offer --handoff <id>`, `--offer --plan <id>` or `--offer "<text>"` posts
   the same rotation as a band on the dashboard for Andres to tap, and `--offer --clear` withdraws
   it. Hooks that post it themselves do so with `sessioneer --next --post`; do not duplicate an

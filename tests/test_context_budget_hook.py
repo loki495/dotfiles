@@ -98,6 +98,33 @@ class NextDecisionTest(unittest.TestCase):
         out = run(90000, env=self.env(CTX_ROTATE=500000))
         self.assertIsNotNone(out, 'a ROTATE decision must produce the over-budget advisory')
         self.assertIn('session-flow', out['hookSpecificOutput']['additionalContext'])
+        self.assertIn('AskUserQuestion', out['hookSpecificOutput']['additionalContext'])
+
+    def test_quota_states_advise_automatic_handoff_without_another_question(self):
+        for state in ('WARM_TIGHT', 'CHECKPOINT', 'ROTATE', 'PARK'):
+            with self.subTest(state=state):
+                self.stub(json.dumps({'ok': True, 'state': state, 'trigger': 'quota',
+                                      'why': 'quota pressure'}))
+                out = run(90000, env=self.env(CTX_ROTATE=500000))
+                details = out['hookSpecificOutput']
+                self.assertEqual(details['hookEventName'], 'UserPromptSubmit')
+                context = details['additionalContext']
+                for word in ('session-flow', 'automatic', 'quota', 'handoff', 'checkpoint', 'claim', 'park'):
+                    self.assertIn(word, context.lower())
+                self.assertNotIn('AskUserQuestion', context)
+
+    def test_non_quota_warm_tight_stays_silent(self):
+        self.stub(json.dumps({'ok': True, 'state': 'WARM_TIGHT', 'trigger': 'context'}))
+        self.assertIsNone(run(90000, env=self.env(CTX_ROTATE=50000)))
+
+    def test_context_rotate_checks_for_masked_quota_before_asking(self):
+        decision = json.dumps({'ok': True, 'state': 'ROTATE', 'trigger': 'context',
+                               'source': {'agent': 'claude', 'profile': 'personal'}})
+        self.stub(decision)
+        context = run(90000, env=self.env(CTX_ROTATE=500000))['hookSpecificOutput']['additionalContext']
+        for word in ('check live quota', 'automatic quota handoffs', 'if quota is tight', 'context-only'):
+            self.assertIn(word, context.lower())
+        self.assertIn('AskUserQuestion', context)
 
     def test_the_next_call_is_asked_for_the_decision(self):
         self.stub(json.dumps({'ok': True, 'state': 'ROTATE', 'why': 'context at 260000 tokens',

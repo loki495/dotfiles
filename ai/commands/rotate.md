@@ -1,9 +1,11 @@
 ---
-description: Decide with `sessioneer --next`, clean up, ask, then continue here, hand off and rotate to a fresh session, park or wait.
+description: Decide with `sessioneer --next`, checkpoint, automatically continue quota-limited work on a capable receiver, or ask for other rotations, park or wait.
 disable-model-invocation: true
 ---
 
-Take the next step by the `session-flow` state table: `sessioneer --next` decides, and this command cleans up, asks, then continues here or hands off and starts a fresh receiver session with `sessioneer --rotate`. A session that ended or died without a handoff is `/takeover`'s path instead.
+Take the next step by the `session-flow` state table. Quota continuation of authorized work uses
+its automatic handoff and exact-model launch path; other rotations ask first. A session that
+ended or died without a handoff is `/takeover`'s path instead.
 
 **Arguments:** $ARGUMENTS (optional: a plan id, a handoff id, or a short description of the next piece of work when there is no Dibs plan)
 
@@ -23,6 +25,11 @@ Run skill `session-flow`, "Clean up before leaving", and report in one line what
 
 ## 3. Ask before assuming
 
+Quota-driven continuation already has launch authorization under `session-flow`. Do not ask that
+routine question again. Read its "Automatic quota handoffs" procedure, including explicit opt-outs
+and model, effort, account and permission checks. Ask only unresolved work questions; carry them
+when the quota limit requires it, and let the receiver ask before dependent work.
+
 Follow skill `session-flow`, "Questions": collect every question that stops the next step (leftovers of this session and anything the next step's work order leaves open; read it with `todo_next` / `todo_show` first, without claiming) and ask each one with the question tool, recommended answer first, in as many rounds as needed. Do not continue or launch until the answers are in; at the carry quota limit, carry them in the handoff instead.
 
 ## 4. Act on the state
@@ -40,6 +47,11 @@ With no hook, or when Andres would rather tap than wait for a launch, post the r
 
 ## 6. Launch and finish
 
-Launch with the `sessioneer --rotate` forms, shaping options, refusals and source naming in `session-flow`, "Handoff and prompt". Tell Andres the receiver's name, agent, model, effort, profile and workdir, and that Sessioneer archives this session as soon as it is idle and holds no claim ("Archive a replaced session"). If the launch is refused, say why and leave the session as it is. Nothing is pushed as part of a rotate.
+For quota continuation, use `session-flow`, "Exact-model launch", when `--rotate` would discard the
+required model or effort. Other rotations use its `--rotate` forms, shaping options and refusals.
+Tell Andres the receiver's name, agent, model, effort, profile and workdir, and that Sessioneer
+archives this session once it is idle and claim-free. If the launch is refused, say why and leave
+the session as it is; reconcile any uncertain launch before retrying. Nothing is pushed as part
+of a rotate.
 
 Afterwards finish anything still left (answer a peer, record a last checkpoint), clear what this session spawned ("Clear what you spawned"), and confirm no claim is held (`todo_claim_status`). After a rotate the last line is **"Waiting on other work: the receiver <name> takes over; Sessioneer archives this session once it is idle."** When you continued here instead, say **"Safe to archive this session."** only once nothing is held; if something is still open (a claim, an unanswered question, uncommitted work that is not yours), say what blocks archiving instead.

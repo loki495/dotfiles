@@ -123,7 +123,9 @@ Temperature is left at each tool's default.
   for advanced or frontier work.
 - **Launching without a prompt**: mechanical sessions and workers (the list above) are launched
   as needed without asking Andres, with the agent, model and reason stated. Planning, advanced
-  work and any larger or longer session still need his go-ahead before launching.
+  work and any larger or longer session still need his go-ahead before launching. Quota-driven
+  continuation of already authorized work follows `session-flow`'s standing launch authorization;
+  this does not permit a downgrade, new work, paid/frontier escalation or wider permissions.
 - **Coordinate**: sessions talk to each other. When you see changes, claims or branches that are
   not yours, run `sessioneer --peers` and `--send` the owner to split or sequence the work
   (skill `peer-sessions`) rather than editing around them silently.

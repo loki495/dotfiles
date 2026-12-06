@@ -380,6 +380,15 @@
     ],
     "PreToolUse": [
       {
+        "matcher": "Bash|Edit|Write|MultiEdit|Agent|mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/quota-check.sh"
+          }
+        ]
+      },
+      {
         "matcher": "Read",
         "hooks": [
           {

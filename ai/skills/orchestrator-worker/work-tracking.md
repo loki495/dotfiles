@@ -149,7 +149,8 @@ dependency; a replacement that can continue cold without it instead permits Safe
 
 Before Safe to archive or All planned work is done, complete/release claims, update records, clean
 test resources and archive the sessions this session spawned. Continue in a different session
-requires the `session-flow` ROTATE steps (ask, handoff, release, launch, archive). For unfinished
+requires the `session-flow` ROTATE steps (ask unless quota continuation is already authorized,
+handoff, release, launch, archive). For unfinished
 work that is being parked, write the handoff on the claimed task as `session-handoff` describes,
 give Andres its id, then release with what remains and the exact next step. Keep durable
 lessons/decisions on permanent records. Disclose work done unclaimed in closing evidence.
