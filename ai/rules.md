@@ -209,12 +209,12 @@ Do:
 2. Start each job with `env -i HOME=/home/andres PATH=/home/andres/.local/bin:/usr/local/bin:/usr/bin`, use absolute paths and log output.
 3. Report the `atq` job id/time in the reply and task. Use the skill’s short-wait alternatives when appropriate.
 
-## 1226@10 Rule: End every final reply with a session status
+## 1226@11 Rule: End every final reply with a session status
 When: Ending any FINAL reply, including workers.
 Do:
 1. End with exactly one: “Safe to archive this session.” / “Continue in this session: <what and why>.” / “Continue in a different session: <which and why>.” / “Waiting on Andres: <input needed>.” / “Waiting on other work: <what and when>.” / “All planned work is done.”
 2. Optionally put one line `Now: <one sentence on the current activity>` directly above the status line. Follow status, question, claim, cleanup and handoff checks in `orchestrator-worker/work-tracking.md`; relay worker verdicts.
-3. Before a `Continue in a different session` status, follow the ROTATE steps in skill `session-flow`: ask with the question tool, file the handoff, release every claim, launch the receiver, archive this session. Before `Safe to archive` or `All planned work is done`, archive the sessions you spawned. Never leave it holding claims.
+3. Before a `Continue in a different session` status, follow the ROTATE steps in skill `session-flow`: ask with the question tool unless quota continuation is already authorized under rule 930, file the handoff, release every claim and launch a capability-matched receiver; let Sessioneer archive the source once idle and claim-free. Before `Safe to archive` or `All planned work is done`, archive the sessions you spawned. Never leave it holding claims.
 
 ## 1229@4 Rule: Batch independent Dibs operations and check completeness
 When: Reading or mutating several independent Dibs records.

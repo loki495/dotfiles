@@ -706,8 +706,8 @@ All projects:
   Quota warnings instead follow the authorized automatic handoff procedure, including an early
   checkpoint at WARM_TIGHT.
 - **Quota check** (`hooks/quota-check.sh`, PreToolUse on work tools): checks Sessioneer's quota
-  decision during a turn, at most once per session per `QUOTA_CHECK_SECONDS` (default 30, in
-  `skills/session-flow/thresholds.conf`, environment override supported). Quota pressure advises
+  decision during a turn, at most once per session per `QUOTA_CHECK_SECONDS` (an environment
+  setting, default 30 seconds). Quota pressure advises
   the agent to checkpoint and hand off to a capable model before tools become unavailable.
   It never launches sessions itself or blocks a tool; failed or unreadable checks stay nonblocking.
   Codex and other agents make the same checks through the shared skill without a Claude hook.
