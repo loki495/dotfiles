@@ -7,6 +7,10 @@ merge it writes one `atlas <subsystem>: <change>` line per touched subsystem in 
 (Claude Code), or appends the line under `## Pending since last refresh` on the atlas parent
 (other agents). The hint queue and that section are maintained by `ai/scripts/atlas-refresh.py`.
 
+A queued hint whose repository no longer resolves (a deleted worktree, a moved project) is adopted
+only when its commit is already in the atlas repository or that parent already shows the hint, and
+is skipped with a warning otherwise. One dead path never stops the other hints from syncing.
+
 A git post-merge hook (`atlas-refresh.py install-hooks` adds it to every atlas repo) queues the
 repo; a headless Sonnet `/feature-atlas-subsystem` session per stale subsystem then refreshes it,
 immediately when the Claude 5h quota is at most 70%, otherwise in the 03:50 nightly batch.

@@ -152,7 +152,7 @@ class AtlasHintPathsTest(unittest.TestCase):
         else:
             self.assertIn(str(self.worktree), warning.getvalue())
 
-    def test_unresolved_unrelated_repo_safely_skips_parent_update_with_warning(self):
+    def test_unresolved_repo_hint_is_skipped_without_blocking_the_others(self):
         missing = self.path / 'unrelated-missing'
         unrelated = {'repo': str(missing), 'subsystem': 'unknown', 'ts': 1,
                      'head': 'a' * 40, 'change': 'not this repo'}
@@ -162,8 +162,38 @@ class AtlasHintPathsTest(unittest.TestCase):
         with mock.patch.object(self.ar, 'atlas_parents', return_value=[(str(self.repo), self.atlas)]), \
                 mock.patch.object(self.ar.DM, 'dibs_json') as update, contextlib.redirect_stderr(warning):
             self.ar.sync_hints()
-        update.assert_not_called()
+        self.assertEqual(update.call_count, 1)
+        args = update.call_args.args
+        body = next(a[len('--body='):] for a in args if a.startswith('--body='))
+        self.assertIn('ui-components', body)
+        self.assertNotIn('unknown', body)
         self.assertIn(str(missing), warning.getvalue())
+
+    def test_hint_from_a_deleted_worktree_is_adopted_once_its_commit_is_merged(self):
+        def git(*args):
+            return subprocess.run(['git', '-C', str(self.repo), *args], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+        (self.worktree / 'feature').write_text('feature')
+        subprocess.run(['git', '-C', str(self.worktree), 'add', 'feature'], check=True)
+        subprocess.run(['git', '-C', str(self.worktree), 'commit', '-qm', 'feature'], check=True)
+        hint = self.hint(self.worktree, 'ui-components', 1)
+        subprocess.run(['git', '-C', str(self.repo), 'worktree', 'remove', str(self.worktree)], check=True)
+        self.ar.append_jsonl(self.ar.HINTS, hint)
+        self.assertNotIn('ui-components', self.sync([]))
+        git('merge', '--ff-only', 'feature')
+        self.assertEqual(hint['head'], git('rev-parse', 'HEAD'))
+        body = self.sync([])
+        self.assertIn('ui-components', body)
+
+    def test_unresolvable_atlas_repository_still_skips_the_update(self):
+        self.ar.append_jsonl(self.ar.HINTS, self.hint(self.repo, 'ui-components', 1))
+        gone = str(self.path / 'atlas-gone')
+        warning = io.StringIO()
+        with mock.patch.object(self.ar, 'atlas_parents', return_value=[(gone, self.atlas)]), \
+                mock.patch.object(self.ar.DM, 'dibs_json') as update, contextlib.redirect_stderr(warning):
+            self.ar.sync_hints()
+        update.assert_not_called()
+        self.assertIn(gone, warning.getvalue())
 
     def test_missing_or_unreadable_queue_keeps_generated_block(self):
         self.atlas['body'] = ('Intro\n\n## Pending since last refresh\n'

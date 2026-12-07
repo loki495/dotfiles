@@ -140,13 +140,41 @@ def git_common_dir(repo):
     return os.path.realpath(os.path.join(repo, p.stdout.strip()))
 
 
+START_MARKER = "<!-- atlas-refresh:start -->"
+END_MARKER = "<!-- atlas-refresh:end -->"
+HINT_LINE = re.compile(r"- (.+?): .*?\(([0-9a-f]{7,64}), \d{4}-\d{2}-\d{2}\)$")
+
+
+def shown_hints(body):
+    """The (subsystem, commit) pairs this parent's generated block already shows."""
+    block = re.search(re.escape(START_MARKER) + r"\n(.*?)\n" + re.escape(END_MARKER), body or "", re.S)
+    if not block:
+        return set()
+    pairs = set()
+    for line in block.group(1).splitlines():
+        match = HINT_LINE.match(line.strip())
+        if match:
+            pairs.add((match.group(1), match.group(2)[:9]))
+    return pairs
+
+
 def canonical_records(records, repo, atlas):
-    """Map linked worktrees and only unambiguous subsystem aliases to atlas identities."""
+    """Map linked worktrees and only unambiguous subsystem aliases to atlas identities.
+
+    Also returns the repositories a hint names that no longer resolve (a deleted worktree, a
+    moved project). Such a hint belongs to no atlas by path, so it is adopted only when its
+    commit is already in this repository or this parent already shows it, and is left queued
+    for a later sync otherwise: one dead path must never stop every other hint from syncing.
+    """
     canonical_repo = os.path.realpath(repo)
     common = git_common_dir(canonical_repo)
     if not common:
         raise RuntimeError(f"cannot resolve atlas repository {canonical_repo}")
     common_cache = {canonical_repo: common}
+    head = subprocess.run(["git", "-C", canonical_repo, "rev-parse", "--verify", "HEAD"],
+                          capture_output=True, text=True).stdout.strip()
+    shown = shown_hints(atlas.get("body", ""))
+    unresolved = []
     comments = atlas.get("comments", {})
     names = []
     if (comments.get("page") == 1 and comments.get("lastPage") == 1 and
@@ -163,6 +191,23 @@ def canonical_records(records, repo, atlas):
         matches = [known for known in names if key(known) == key(name)]
         return matches[0] if len(matches) == 1 else name
     out = []
+
+    def canonicalize(record):
+        item = dict(record, repo=canonical_repo)
+        if isinstance(item.get("subsystem"), str):
+            item["subsystem"] = canonical(item["subsystem"])
+        if isinstance(item.get("refreshed"), list):
+            item["refreshed"] = [canonical(name) if isinstance(name, str) else name for name in item["refreshed"]]
+        return item
+
+    def adoptable(item):
+        """A dead-path hint this repository can still speak for."""
+        if "refreshed" in item or not isinstance(item.get("subsystem"), str):
+            return False
+        if (item["subsystem"], str(item.get("head"))[:9]) in shown:
+            return True
+        return bool(head) and is_ancestor(canonical_repo, item.get("head"), head)
+
     for record in records:
         source = record.get("repo")
         if not isinstance(source, str):
@@ -172,18 +217,17 @@ def canonical_records(records, repo, atlas):
             if source not in common_cache:
                 common_cache[source] = git_common_dir(source)
             if not common_cache[source]:
-                raise RuntimeError(f"cannot resolve hint repository {source}")
+                if source not in unresolved:
+                    unresolved.append(source)
+                if adoptable(record):
+                    out.append(canonicalize(record))
+                continue
             if common_cache[source] != common:
                 continue
         if source != canonical_repo and "refreshed" in record:
             continue
-        item = dict(record, repo=canonical_repo)
-        if isinstance(item.get("subsystem"), str):
-            item["subsystem"] = canonical(item["subsystem"])
-        if isinstance(item.get("refreshed"), list):
-            item["refreshed"] = [canonical(name) if isinstance(name, str) else name for name in item["refreshed"]]
-        out.append(item)
-    return out
+        out.append(canonicalize(record))
+    return out, unresolved
 
 
 def sync_hints():
@@ -192,16 +236,21 @@ def sync_hints():
     except OSError as e:
         print(f"atlas-refresh: pending hints unchanged: {e}", file=sys.stderr)
         return
+    skipped = []
     for repo, d in atlas_parents():
         try:
-            mapped = canonical_records(records, repo, d)
+            mapped, unresolved = canonical_records(records, repo, d)
         except RuntimeError as e:
             print(f"atlas-refresh: pending hints unchanged: {e}", file=sys.stderr)
             continue
+        skipped += [path for path in unresolved if path not in skipped]
         new = with_section(d.get("body", ""), pending(mapped, os.path.realpath(repo)))
         if new.strip() != (d.get("body") or "").strip():
             DM.dibs_json("todo:agent:update", str(d["id"]), f"--expected-revision={d['revision']}", f"--body={new}")
             print(f"{d['title']}: pending section updated")
+    for path in skipped:
+        print(f"atlas-refresh: {path}: not a git repository any more, so its hints wait for a repository that contains them",
+              file=sys.stderr)
 
 
 def quota_pct():
