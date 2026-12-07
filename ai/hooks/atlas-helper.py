@@ -71,8 +71,13 @@ def load_atlas(repo):
             m = re.search(r"^subsystem:[ \t]*(\S+)", b, re.M)
             v = re.search(r"^verified-at:[ \t]*([0-9a-f]{7,40})", b, re.M)
             o = re.search(r"^owned_paths:[ \t]*(.+)$", b, re.M)
+            r = re.search(r"^retired:[ \t]*\S", b, re.M)
             if re.search(r"^subsystem:", b, re.M) and not m:
                 raise ValueError("malformed atlas subsystem header")
+            # A retired subsystem is a tombstone pointing at the comment that absorbed it: it
+            # owns nothing, so it has no verified-at or owned_paths and is not a live subsystem.
+            if m and r:
+                continue
             if m and (not v or not o or not o.group(1).strip()):
                 raise ValueError("malformed atlas subsystem")
             if m and v and o:

@@ -11,6 +11,11 @@ A queued hint whose repository no longer resolves (a deleted worktree, a moved p
 only when its commit is already in the atlas repository or that parent already shows the hint, and
 is skipped with a warning otherwise. One dead path never stops the other hints from syncing.
 
+When a subsystem is absorbed into another, keep its `subsystem:` comment as a tombstone with a
+`retired: merged into <id> (comment N)` line and no `verified-at` or `owned_paths`; the helper skips
+it as a pointer, while a comment with neither the fields nor the tombstone still marks the atlas
+malformed.
+
 A git post-merge hook (`atlas-refresh.py install-hooks` adds it to every atlas repo) queues the
 repo; a headless Sonnet `/feature-atlas-subsystem` session per stale subsystem then refreshes it,
 immediately when the Claude 5h quota is at most 70%, otherwise in the 03:50 nightly batch.

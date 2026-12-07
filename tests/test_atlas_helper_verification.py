@@ -27,8 +27,10 @@ class AtlasHelperVerificationTest(unittest.TestCase):
                     result = {'tasks': [{'id': 7, 'state': 'OPEN', 'labels': ['feature atlas']}]}
                 else:
                     self.show_args = list(args[1:])
+                    items = [] if body is None else [
+                        {'body': b, 'withheld': withheld} for b in (body if isinstance(body, list) else [body])]
                     result = {'id': 7, 'body': f'Repo: {self.repo}\nBranch: master\nVerified at: abcdef0\n',
-                              'comments': {'items': [] if body is None else [{'body': body, 'withheld': withheld}],
+                              'comments': {'items': items,
                                            'page': page, 'lastPage': last_page, 'complete': complete}}
                 return mock.Mock(returncode=0, stdout=json.dumps(result), stderr='')
             if args[0] == 'git':
@@ -70,6 +72,13 @@ class AtlasHelperVerificationTest(unittest.TestCase):
                      'subsystem:\nverified-at: abcdef0\nowned_paths: src/\n'):
             with self.subTest(body=body):
                 self.assert_unverifiable(self.run_helper(body))
+
+    def test_retired_subsystem_tombstone_is_a_pointer_not_a_live_subsystem(self):
+        live = 'subsystem: core\nverified-at: abcdef0\nowned_paths: src/\n'
+        tombstone = 'subsystem: old-ui\nretired: merged into core (comment 9)\nverified-at: abcdef0\n'
+        result = self.run_helper([tombstone, live])
+        self.assertEqual([s['id'] for s in result['subsystems']], ['core'])
+        self.assert_unverifiable(self.run_helper(tombstone))
 
     def test_empty_subsystem_inventory_is_unverifiable(self):
         self.assert_unverifiable(self.run_helper(None))
