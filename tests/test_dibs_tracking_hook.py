@@ -32,7 +32,8 @@ with open(path, 'r+') as f:
         save(); print('not json'); sys.exit(0)
     if cmd == 'claims':
         session = opts.get('held-by', '')
-        result = [{'issueId': int(k)} for k, v in db['claims'].items() if v['agent'].endswith(':' + session)]
+        result = [{'issueId': int(k), 'agentName': v['agent'], 'paths': v.get('paths', []),
+                   'temporary': False} for k, v in db['claims'].items() if v['agent'].endswith(':' + session)]
     elif cmd == 'create':
         key = opts.get('idempotency-key')
         existing = db['keys'].get(key) if key else None
@@ -48,12 +49,15 @@ with open(path, 'r+') as f:
     elif cmd == 'claim':
         task = pos[0]
         if task in db['claims']: fail('already claimed')
-        db['claims'][task] = {'token': 'tok' + task, 'agent': opts.get('agent', '')}
+        db['claims'][task] = {'token': 'tok' + task, 'agent': opts.get('agent', ''), 'pid': int(opts['pid'])}
         result = {'capability_token': 'tok' + task}
         if db.pop('lose_claim_response_once', False):
             save(); print('lost response'); sys.exit(0)
     elif cmd == 'heartbeat':
         if pos[0] not in db['claims']: fail('No live claim')
+        held = db['claims'][pos[0]]
+        if 'pid' in held and (opts.get('token') != held['token'] or opts.get('pid') != str(held['pid'])):
+            fail('No live claim for this task matches that capability token and process.')
         result = {'ok': True}
     elif cmd == 'comment':
         if 'comment-id' in opts:

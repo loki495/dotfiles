@@ -68,7 +68,8 @@ class DibsBlockHookTest(unittest.TestCase):
         self.db = t / 'db.json'
         self.db.write_text(json.dumps({'log': [], 'claims': {}, 'issues': {
             '5': {'state': 'OPEN', 'body': 'Goal.\n\n## Decisions\n- old\n\n## Status\nwip', 'revision': 3},
-            '6': {'state': 'CLOSED', 'body': '', 'revision': 1}}}))
+            '6': {'state': 'CLOSED', 'body': '', 'revision': 1},
+            '7': {'state': 'OPEN', 'body': '', 'revision': 1}}}))
         self.repo = t / 'repo'
         self.repo.mkdir()
         git = ['git', '-C', str(self.repo), '-c', 'user.name=t', '-c', 'user.email=t@t']
@@ -109,6 +110,74 @@ class DibsBlockHookTest(unittest.TestCase):
         self.assertIsNone(self.hook('prompt', prompt='/dibs 3 bugs in the parser'))
         self.assertIsNone(self.hook('prompt', prompt='file it in dibs later'))
         self.assertEqual(self.calls('claim'), [])
+
+    def test_delivered_peer_and_subagent_messages_never_claim_mentioned_tasks(self):
+        prompts = (
+            '[sessioneer peer: reviewer · /workspace · main] I am working on dibs 5; do not claim it.',
+            '<task-notification><task-id>worker-5</task-id><summary>Review dibs 5</summary></task-notification>',
+            '<teammate-message teammate_id="reviewer">Continue dibs 5 after review.</teammate-message>',
+        )
+        for index, prompt in enumerate(prompts):
+            with self.subTest(prompt=prompt):
+                db = self.dbs(); db.update(log=[], claims={}); self.db.write_text(json.dumps(db))
+                self.hook('prompt', session_id=f'delivered-{index}', prompt=prompt)
+                self.assertEqual(self.calls('claim'), [])
+                self.assertEqual(self.calls('show'), [])
+                self.assertEqual(self.dbs()['claims'], {})
+
+    def test_quoted_peer_messages_never_claim_mentioned_tasks(self):
+        prompts = (
+            '> From reviewer: work on dibs 5 when ready.',
+            'The worker reported:\n```text\nwork on dibs 5\n```',
+            'The peer said "work on dibs 5"; this is a quotation.',
+            "The peer said 'work on dibs 5'; this is a quotation.",
+        )
+        for index, prompt in enumerate(prompts):
+            with self.subTest(prompt=prompt):
+                db = self.dbs(); db.update(log=[], claims={}); self.db.write_text(json.dumps(db))
+                self.hook('prompt', session_id=f'quoted-{index}', prompt=prompt)
+                self.assertEqual(self.calls('claim'), [])
+                self.assertEqual(self.calls('show'), [])
+                self.assertEqual(self.dbs()['claims'], {})
+
+    def test_direct_user_work_request_still_claims_after_delivered_message(self):
+        self.hook('prompt', prompt='[sessioneer peer: reviewer] I hold dibs 5.')
+        self.assertEqual(self.calls('claim'), [])
+        out = self.hook('prompt', prompt='work on dibs 5')
+        self.assertIn('claimed 5', out['hookSpecificOutput']['additionalContext'])
+        self.assertEqual(len(self.calls('claim')), 1)
+
+    def test_direct_request_after_quoted_peer_body_claims_only_the_direct_task(self):
+        prompts = (
+            '> [sessioneer peer: reviewer] work on dibs 5\nwork on dibs 7',
+            'The peer said "[sessioneer peer: reviewer] work on dibs 5". Now work on dibs 7',
+            'The peer said “work on dibs 5”. Now work on dibs 7',
+            'The peer said ‘work on dibs 5’. Now work on dibs 7',
+            'The peer said "\n[sessioneer peer: reviewer] work on dibs 5\n". Now work on dibs 7',
+        )
+        for index, prompt in enumerate(prompts):
+            with self.subTest(prompt=prompt):
+                db = self.dbs(); db.update(log=[], claims={}); self.db.write_text(json.dumps(db))
+                out = self.hook('prompt', session_id=f'mixed-quote-{index}', prompt=prompt)
+                self.assertEqual([call[1] for call in self.calls('claim')], ['7'])
+                self.assertEqual([call[1] for call in self.calls('show')], ['7'])
+                self.assertEqual(set(self.dbs()['claims']), {'7'})
+                self.assertIn('claimed 7', out['hookSpecificOutput']['additionalContext'])
+
+    def test_delivered_multiline_peer_body_and_typographic_quotes_never_claim(self):
+        prompts = (
+            '[sessioneer peer: reviewer] work on dibs 5\nwork on dibs 7',
+            'The peer said “work on dibs 5”.',
+            'The peer said ‘work on dibs 5’.',
+            'The peer said "\nwork on dibs 5\n".',
+        )
+        for index, prompt in enumerate(prompts):
+            with self.subTest(prompt=prompt):
+                db = self.dbs(); db.update(log=[], claims={}); self.db.write_text(json.dumps(db))
+                self.hook('prompt', session_id=f'quote-body-{index}', prompt=prompt)
+                self.assertEqual(self.calls('claim'), [])
+                self.assertEqual(self.calls('show'), [])
+                self.assertEqual(self.dbs()['claims'], {})
 
     def test_claim_refuses_closed_task(self):
         out = self.stop('claim 6')

@@ -2,7 +2,8 @@
 """Dibs bookkeeping without tool calls.
 
   dibs-block.py stop       Stop (called from stop-gate.sh): apply the ```dibs block(s) in the final message.
-  dibs-block.py prompt     UserPromptSubmit: claim tasks named as `dibs <id>`, report the last block's results.
+  dibs-block.py prompt     UserPromptSubmit: claim tasks named as `dibs <id>` outside delivered or quoted text,
+                           report the last block's results.
   dibs-block.py heartbeat  PreToolUse: renew the claims this session made, at most every DIBS_BLOCK_BEAT_SECONDS.
   dibs-block.py guard      PreToolUse: process work lines and require a claim for changes. A `none` line allows
                            changes with no task until the next prompt. With neither, two changes are denied and
@@ -508,6 +509,89 @@ def transcript_lines(data, wait):
         time.sleep(min(0.05, max(0, deadline - time.monotonic())))
 
 
+def external_claims(data):
+    """Verify capabilities returned to this assistant by its own successful claim calls."""
+    try:
+        rows = Path(data['transcript_path']).read_text().splitlines()
+    except (KeyError, OSError, TypeError):
+        return set()
+    pending, candidates = {}, {}
+    for row in rows:
+        try:
+            obj = json.loads(row)
+            content = obj.get('message', {}).get('content', [])
+            if not isinstance(content, list):
+                continue
+            if obj.get('type') == 'assistant':
+                for part in content:
+                    if not isinstance(part, dict) or part.get('type') != 'tool_use':
+                        continue
+                    if part.get('id') == data.get('tool_use_id'):
+                        return verify_external(candidates)
+                    if part.get('name') != 'mcp__dibs__todo_claim':
+                        continue
+                    args = part.get('input')
+                    if not isinstance(args, dict):
+                        continue
+                    ids = args.get('issueIds', [args.get('issueId')])
+                    if isinstance(ids, list) and part.get('id'):
+                        pending[part['id']] = {str(i) for i in ids if isinstance(i, (int, str)) and not isinstance(i, bool) and str(i).isdigit()}
+            elif obj.get('type') == 'user':
+                for part in content:
+                    if not isinstance(part, dict) or part.get('type') != 'tool_result':
+                        continue
+                    ids = pending.pop(part.get('tool_use_id'), set())
+                    if not ids or part.get('is_error'):
+                        continue
+                    result = part.get('content')
+                    if isinstance(result, list):
+                        result = '\n'.join(p.get('text', '') for p in result if isinstance(p, dict) and p.get('type') == 'text')
+                    result = json.loads(result) if isinstance(result, str) else result
+                    if (not isinstance(result, dict) or result.get('isError') or result.get('is_error')
+                            or result.get('error') or result.get('success') is False):
+                        continue
+                    items = result.get('items', [result])
+                    if not isinstance(items, list):
+                        continue
+                    for item in items:
+                        if (not isinstance(item, dict) or item.get('isError') or item.get('is_error')
+                                or item.get('error') or item.get('success') is False):
+                            continue
+                        issue, token = str(item.get('issueId', '')), item.get('capabilityToken')
+                        if issue in ids and isinstance(token, str) and token:
+                            candidates[issue] = token
+        except (ValueError, AttributeError, TypeError):
+            continue
+    return verify_external(candidates)
+
+
+def verify_external(candidates):
+    held = set()
+    for issue, token in candidates.items():
+        try:
+            cli('heartbeat', issue, f'--pid={agent_pid()}', f'--token={token}', f'--minutes={LEASE}')
+        except (Refused, OSError, ValueError, subprocess.TimeoutExpired):
+            continue
+        held.add(issue)
+    return held
+
+
+def prompt_ids(prompt):
+    lines, fence = [], None
+    for line in prompt.splitlines():
+        old = fence
+        fence = fence_step(line, fence)
+        if old is not None or fence is not None or re.match(r'^\s*>', line):
+            continue
+        lines.append(line)
+    prompt = '\n'.join(lines)
+    prompt = re.sub(r'`+[^`]*`+|"[^"]*"|(?<!\w)\'[^\']*\'(?!\w)|“[^”]*”|‘[^’]*’', '', prompt)
+    prompt = re.sub(r'<(task-notification|teammate-message)\b[^>]*>.*?</\1\s*>', '', prompt, flags=re.I | re.S)
+    prompt = re.sub(r'<(?:task-notification|teammate-message)\b[^>]*>.*$', '', prompt, flags=re.I | re.S)
+    prompt = re.sub(r'\[sessioneer peer:[^\]]*\].*$', '', prompt, flags=re.I | re.S)
+    return list(dict.fromkeys(PROMPT_RE.findall(prompt)))
+
+
 def work_lines(entries):
     fence, result, index = None, [], 0
     for entry in entries:
@@ -620,13 +704,14 @@ def guard(data):
                 if mutation and not untracked:
                     s.leave_breadcrumb()
                     held_before = s.held()
-                entries = transcript_lines(data, not bool(held_before) if mutation else not bool(s.state['claims']))
+                entries = transcript_lines(data, True if mutation else not bool(s.state['claims']))
                 lines = [x for x in work_lines(entries) if x[0] > s.state.get('work_index', 0)
                          and (x[1] != 'none' or x[0] > s.state.get('prompt_line', 0))]
                 if not lines and (untracked or not mutation):
                     return
                 s.leave_breadcrumb()
                 held = held_before if held_before is not None else s.held()
+                held.update(external_claims(data))
                 notices, rule_texts, hold, line_types = [], [], False, []
                 named = None
                 for index, issue, description, types in lines:
@@ -786,7 +871,7 @@ def run_mode(mode, data):
         s.save()
         return warn(s)
     if mode == 'prompt':
-        ids = list(dict.fromkeys(PROMPT_RE.findall(data.get('prompt') or '')))
+        ids = prompt_ids(data.get('prompt') or '')
         s = Session(data)
         # A prompt ends a `none` period, including a `none` line written earlier but never processed.
         s.state.pop('untracked', None)

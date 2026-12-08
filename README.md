@@ -578,7 +578,8 @@ All projects:
   `note <id>: …` as the claim's one checkpoint comment, `append <id> ## Section` with indented text,
   `done <id> sha=… [tests=…] [docs=…] :: summary`, `atlas <subsystem>: …` queued in
   `~/.local/state/dibs-atlas-hints.jsonl`) through the `todo:agent:*` CLI. It claims a task an incoming
-  prompt names as `dibs <id>` (not `/dibs`), renews this session's claims at most every 15 minutes
+  user prompt names as `dibs <id>` (not `/dibs`), excluding delivered peer/subagent messages and
+  quoted or fenced text. It renews this session's claims at most every 15 minutes
   (`DIBS_BLOCK_BEAT_SECONDS`), and reports results on the next prompt. Validation: claim only an open
   task, note/append/done only on a task this session holds, done only with a commit that exists and is
   on the current branch (or `sha="none: …"`) and a summary. Each line applies once, so a re-sent block
@@ -605,7 +606,12 @@ All projects:
   A change with no claim and no work line is denied twice, then allowed with a warning until the next
   prompt; the hook never creates a task by itself. Reads, scratch paths, subagents, and Dibs outages pass through; heredoc bodies and code operators
   such as `->`, `=>` and `>=` are data, never redirects. Work lines inside code
-  fences are ignored. For a read, a claim made outside the hook may still incur the bounded
+  fences are ignored. Mutations wait briefly for the pending transcript even with a held claim,
+  so a newly written declaration can deliver its rules. Claims made outside the hook normally use
+  the canonical conversation ID in the agent name. A legacy MCP label requires a successful native
+  claim request/result in this session's transcript and validation of its exact capability token;
+  a shared process ID alone never proves ownership. The external client keeps responsibility for
+  completing or releasing that claim. For a read, an external claim may still incur the bounded
   transcript wait; this avoids contacting Dibs for ordinary reads. Use `[complete <id> | sha=... tests="..." | notes]` to complete
   a hook-owned claim at Stop, or release it explicitly.
 - **Recovery checkpoints** (`dibs-block.py heartbeat/checkpoint`): save the goal, canonical session

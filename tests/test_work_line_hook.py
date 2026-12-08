@@ -236,6 +236,136 @@ class ReviewRegressionTest(WorkBase):
         self.assertEqual(self.dbs()['log'], [])
 
 
+class ExternalMcpClaimRegressionTest(WorkBase):
+    # Intent: a claim capability returned to this assistant proves ownership even with a legacy label;
+    # shared process identity and untrusted or unsuccessful tool results do not.
+    def seed_external(self, token='external-token', pid=None):
+        claims = {'5': {'token': token, 'agent': 'parser worker', 'pid': os.getpid() if pid is None else pid}}
+        self.update_db(claims=claims)
+        return claims
+
+    def claim_entries(self, token='external-token', request_id='claim-5', response_id=None,
+                      is_error=False, batch=False, content_blocks=True):
+        arguments = {'agentName': 'parser worker', 'issueIds' if batch else 'issueId': [5] if batch else 5}
+        request = tool_entry(request_id, 'mcp__dibs__todo_claim', arguments)
+        result = {'issueId': 5, 'capabilityToken': token, 'claimId': 51, 'isVerifiedLive': True}
+        if batch:
+            result = {'items': [{'index': 0, **result}], 'succeeded': 1, 'failed': 0}
+        content = json.dumps(result)
+        if content_blocks:
+            content = [{'type': 'text', 'text': content}]
+        response = {'type': 'user', 'message': {'role': 'user', 'content': [
+            {'type': 'tool_result', 'tool_use_id': response_id or request_id,
+             'content': content, 'is_error': is_error}]}}
+        return request, response
+
+    def assert_external_not_adopted(self):
+        self.assertEqual(self.calls('claim'), [])
+        self.assertEqual(self.calls('create'), [])
+        if (self.state / 'sess-1.json').exists():
+            self.assertNotIn('5', json.loads((self.state / 'sess-1.json').read_text()).get('claims', {}))
+
+    def test_native_successful_claim_with_legacy_label_allows_changes_without_a_work_line(self):
+        claims = self.seed_external()
+        self.write_transcript(*self.claim_entries(), tool_entry('toolu_edit'))
+        self.assert_not_denied(self.touch('toolu_edit'))
+        self.assertEqual(self.dbs()['claims'], claims)
+        self.assert_external_not_adopted()
+        heartbeat = self.calls('heartbeat')
+        self.assertTrue(heartbeat)
+        self.assertIn('--token=external-token', heartbeat[0])
+        self.assertIn(f'--pid={os.getpid()}', heartbeat[0])
+
+    def test_native_batch_claim_result_with_plain_content_allows_changes(self):
+        self.seed_external()
+        self.write_transcript(*self.claim_entries(batch=True, content_blocks=False), tool_entry('toolu_edit'))
+        self.assert_not_denied(self.edit('toolu_edit'))
+        self.assert_external_not_adopted()
+
+    def test_work_line_for_native_external_claim_delivers_rules_holds_once_and_never_reclaims(self):
+        claims = self.seed_external()
+        self.write_transcript(*self.claim_entries(), text_entry('[work 5 | Verify parser | tests]'), tool_entry('toolu_edit'))
+        reason = self.assert_denied(self.touch('toolu_edit'))
+        self.assertIn('TEXT-test-file', reason)
+        self.assertIn('TEXT-test-run', reason)
+        self.assertIn(RETRY, reason)
+        self.assertNotIn(LATE, reason)
+        self.assertIsNone(self.touch('toolu_edit'))
+        self.assertIsNone(self.edit('toolu_edit'))
+        self.assertEqual(self.dbs()['claims'], claims)
+        self.assert_external_not_adopted()
+
+    def test_foreign_claim_with_shared_mcp_pid_does_not_allow_changes(self):
+        claims = self.seed_external()
+        tid = self.say('Ordinary change, no claim in this assistant transcript.')
+        self.assert_undeclared_denial(self.touch(tid))
+        self.assertEqual(self.dbs()['claims'], claims)
+        self.assert_external_not_adopted()
+
+    def test_native_claim_with_wrong_or_stale_capability_never_allows_changes(self):
+        claims = self.seed_external(token='current-token')
+        self.write_transcript(*self.claim_entries(token='stale-token'), tool_entry('toolu_edit'))
+        self.assert_undeclared_denial(self.touch('toolu_edit'))
+        self.assertEqual(self.dbs()['claims'], claims)
+        self.assert_external_not_adopted()
+
+    def test_native_claim_capability_for_another_process_never_allows_changes(self):
+        claims = self.seed_external(pid=os.getpid() + 100000)
+        self.write_transcript(*self.claim_entries(), tool_entry('toolu_edit'))
+        self.assert_undeclared_denial(self.touch('toolu_edit'))
+        self.assertEqual(self.dbs()['claims'], claims)
+        self.assert_external_not_adopted()
+
+    def test_unpaired_error_and_nested_claim_reports_never_prove_ownership(self):
+        for index, kind in enumerate(('unpaired', 'error', 'nested', 'quoted')):
+            with self.subTest(kind=kind):
+                session = f'untrusted-{index}'
+                self.use_transcript(session)
+                claims = self.seed_external()
+                request, response = self.claim_entries(response_id='different' if kind == 'unpaired' else None,
+                                                       is_error=kind == 'error')
+                if kind == 'nested':
+                    entries = [tool_entry('read-output', 'Read'),
+                               {'type': 'user', 'message': {'content': [{'type': 'tool_result',
+                                'tool_use_id': 'read-output', 'content': json.dumps([request, response])}]}}]
+                elif kind == 'quoted':
+                    entries = [text_entry('```json\n' + json.dumps([request, response]) + '\n```')]
+                else:
+                    entries = [request, response]
+                self.write_transcript(*entries, tool_entry('toolu_edit'))
+                self.assert_undeclared_denial(self.touch('toolu_edit', session_id=session))
+                self.assertEqual(self.dbs()['claims'], claims)
+        self.assertEqual(self.calls('claim'), [])
+
+
+class PendingWorkDeclarationRegressionTest(WorkBase):
+    # Intent: declarations already visible before the pending tool record survive transcript lag,
+    # including new rules while a claim already exists, and still hold only the first mutation.
+    def test_existing_claim_processes_visible_declaration_before_tool_record_is_flushed(self):
+        self.update_db(claims={'5': {'token': 'external', 'agent': 'claude:tester:sess-1'}})
+        self.write_transcript(text_entry('[work 5 | Add parser tests | tests]'))
+        reason = self.assert_denied(self.touch('toolu_pending'))
+        self.assertIn('TEXT-test-file', reason)
+        self.assertIn('TEXT-test-run', reason)
+        self.assertIn(RETRY, reason)
+        self.assertNotIn(LATE, reason)
+        self.assertEqual(self.calls('claim'), [])
+        self.write_transcript(tool_entry('toolu_pending'), append=True)
+        self.assertIsNone(self.touch('toolu_pending'))
+
+    def test_existing_claim_receives_declaration_flushed_late_before_pending_tool_record(self):
+        self.update_db(claims={'5': {'token': 'external', 'agent': 'claude:tester:sess-1'}})
+        timer = threading.Timer(0.4, lambda: self.write_transcript(text_entry('[work 5 | Late tests | tests]')))
+        timer.start()
+        self.addCleanup(timer.join)
+        reason = self.assert_denied(self.touch('toolu_late_pending', env={'DIBS_WORK_WAIT_SECONDS': '1.5'}))
+        self.assertIn('TEXT-test-file', reason)
+        self.assertIn(RETRY, reason)
+        self.assertEqual(self.calls('claim'), [])
+        self.write_transcript(tool_entry('toolu_late_pending'), append=True)
+        self.assertIsNone(self.touch('toolu_late_pending'))
+
+
 class WorkLineClaimTest(WorkBase):
     # intent: contract 1, id and new lines are processed by the guard in the same hook call, once, in order.
     def test_id_line_on_a_read_claims_allows_and_delivers_rules_with_late_notice(self):
