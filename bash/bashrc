@@ -260,3 +260,7 @@ export PATH=$HOME/.npm-global/bin:$PATH
 if [ -f "$HOME/.local/share/dotfiles/neovim.bash" ]; then
     source "$HOME/.local/share/dotfiles/neovim.bash"
 fi
+
+# >>> Codex installer >>>
+export PATH="/home/andres/.local/bin:$PATH"
+# <<< Codex installer <<<
