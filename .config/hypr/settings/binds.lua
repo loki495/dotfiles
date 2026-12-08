@@ -17,7 +17,17 @@ hl.bind(mainMod .. " + I", hl.dsp.exec_cmd(".local/bin/calamares.sh"))
 
 hl.bind(mainMod .. " + SHIFT + R", hl.dsp.exec_cmd("hyprctl reload"))
 hl.bind(mainMod .. " + code:36", hl.dsp.exec_cmd("footclient -D ~"))
-hl.bind(mainMod .. " + SHIFT + Q", hl.dsp.window.close())
+-- The Thunderbird main window is hidden, not closed, so it keeps running
+hl.bind(mainMod .. " + SHIFT + Q", function()
+    local win = hl.get_active_window()
+    if not (win and win.class == "org.mozilla.Thunderbird" and win.title:find("Mozilla Thunderbird$")) then
+        hl.dispatch(hl.dsp.window.close())
+    elseif win.workspace.name == "special:mail" then
+        hl.dispatch(hl.dsp.workspace.toggle_special("mail"))
+    else
+        hl.dispatch(hl.dsp.window.move({ workspace = "special:mail", follow = false }))
+    end
+end)
 hl.bind(mainMod .. " + SHIFT + E", hl.dsp.exec_cmd("nwgbar"))
 hl.bind(mainMod .. " + E", hl.dsp.exec_cmd("thunar"))
 hl.bind(mainMod .. " + Y", hl.dsp.window.float())
@@ -29,7 +39,21 @@ hl.bind(mainMod .. " + P", hl.dsp.window.pseudo())
 
 -- Mainmod + Function keys
 hl.bind(mainMod .. " + F1",  hl.dsp.exec_cmd("firedragon"))
-hl.bind(mainMod .. " + F2",  hl.dsp.exec_cmd("thunderbird"))
+hl.bind(mainMod .. " + F2",  function()
+    local win = hl.get_window("class:^(org\\.mozilla\\.Thunderbird)$")
+    if not win then
+        hl.dispatch(hl.dsp.exec_cmd("thunderbird"))
+    elseif win.workspace.name == "special:mail" then
+        hl.dispatch(hl.dsp.workspace.toggle_special("mail"))
+    else
+        local active = hl.get_active_window()
+        if active and active.class == win.class then
+            hl.dispatch(hl.dsp.window.move({ workspace = "special:mail", follow = false }))
+        else
+            hl.dispatch(hl.dsp.focus({ window = win }))
+        end
+    end
+end)
 hl.bind(mainMod .. " + F3",  hl.dsp.exec_cmd("thunar"))
 hl.bind(mainMod .. " + F4",  hl.dsp.exec_cmd("geany"))
 hl.bind(mainMod .. " + F5",  hl.dsp.exec_cmd("github-desktop"))

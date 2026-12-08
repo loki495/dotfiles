@@ -1,0 +1,4 @@
+/* Closing the main window quits Thunderbird and removes the tray icon. */
+:root[windowtype="mail:3pane"] .titlebar-close {
+  display: none !important;
+}

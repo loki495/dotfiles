@@ -26,6 +26,9 @@ hl.on("hyprland.start", function()
 
     hl.exec_cmd("hypridle")
 
+    -- Hidden until SUPER + F2
+    hl.exec_cmd("thunderbird", { workspace = "special:mail silent" })
+
     -- Note: original hyprlang used a "[silent]" exec-once flag on these two
     -- (suppresses stdout/stderr logging only, no functional difference) --
     -- no confirmed Lua equivalent found, so just running them as normal.

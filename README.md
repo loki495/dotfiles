@@ -294,6 +294,11 @@ setup has been removed (see "Removed" below).
   holds helper scripts invoked from binds/autostart (screenshot, lock, idle,
   dock-toggle, etc.). `hypridle.conf` is a separate daemon (hypridle) that still
   uses its own `.conf` format — unrelated to the compositor's own config format.
+- `thunderbird/userChrome.css` — hides the main window's close button, since closing it
+  quits Thunderbird. Hyprland starts Thunderbird hidden in the `mail` special workspace;
+  `SUPER + F2` shows or hides it and `SUPER + SHIFT + Q` hides it. The installer does not
+  link the stylesheet: symlink it into `chrome/` in your Thunderbird profile and set
+  `toolkit.legacyUserProfileCustomizations.stylesheets` to `true`.
 - `waybar/` — status bar config + `scripts/` (workspace buttons, brightness,
   network, todo tray, etc.), with separate profiles for the laptop panel (`eDP-1`)
   and TV output (`HDMI-A-1`).
