@@ -67,3 +67,9 @@ git/.git-completion.bash
 /.config/systemd/user/jacker-ai-bridge.service
 /.config/systemd/user/*.wants/jacker-ai-bridge.service
 __pycache__/
+
+# Same for the advisory scanner unit (private repo) and the Jacker LinkedIn scan unit (jacker repo).
+/.config/systemd/user/advisory-scanner.service
+/.config/systemd/user/*.wants/advisory-scanner.service
+/.config/systemd/user/jacker-linkedin-scan.service
+/.config/systemd/user/*.wants/jacker-linkedin-scan.service
