@@ -285,3 +285,10 @@ Do:
 1. A session Sessioneer tracks carries one role tag (worker, orchestrator, curator, handoff receiver, a persona name such as implementer, or interactive) and `project <name>`. The SessionStart hook adds what it can tell and names what is missing; add it with `sessioneer --tag-add <tags>`. Agents without the hook check `sessioneer --whoami --json` at start.
 2. Launch and rotate with `--tag "<role>,project <name>"`. On a role change, `--tag-remove` the old role and add the new one.
 3. Sessioneer does not track the session (`--whoami` prints nothing): skip tagging. Never adopt or take over a session only to tag it.
+
+## 2849@2 Rule: Link files as Markdown links with absolute paths
+When: Mentioning a file, document, evidence file or screenshot in a message to Andres.
+Do:
+1. Write each file as an inline Markdown link whose target is the absolute path, in the form `[short label](/home/andres/project/file.md)`; a `~/` target also works. Sessioneer opens such links in its in-app file viewer (home directory only), so he can review them there. Bare paths and `path:line` alone are not clickable.
+2. Link each file the first time it appears in a message and name what it holds in the label. Put commands, globs and directories in code font; link only real files.
+3. Relative targets resolve only inside a file that is already open, so do not use them in chat.
