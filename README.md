@@ -640,12 +640,14 @@ All projects:
   15 minutes. Claims made through another client keep that client's token and renewal responsibility.
   State and capability tokens remain private, with locked and atomic state updates.
 - **Dropped-work recovery** (`dibs-block.py recover`, SessionStart): shows up to 20 dropped tasks
-  across projects, with claim age, last-seen checkpoint time, worktree, dirty file count and commits
+  across projects, with claim age, last-seen session activity time, worktree, dirty file count and commits
   ahead of the upstream branch. Dead unclaimed sessions appear only when their worktree is dirty or
   ahead; breadcrumbs older than 30 days are pruned. Prompts and task titles are never shown, and
   recovery never claims or runs work. A background refresh caches the list for 60 seconds in the
   hook state directory, so a first or stale result appears on a later session start. An unavailable
-  service reports `dropped list unavailable`. Tests use a stub Dibs CLI and disposable Git repos.
+  service reports `dropped list unavailable` while retaining local breadcrumb results. The dropped
+  response does not include the actual checkpoint time. Git fact scans disable configured fsmonitor
+  hooks. Tests use a stub Dibs CLI and disposable Git repos.
 - **Stop gate** (`hooks/stop-gate.sh`, Stop): first runs the Dibs block step (`dibs-block.py stop`),
   then collects every problem into one block. The reason asks the agent to fix them in one pass:
   re-send the complete reply in the section format, ending with `## Status`, and repeat any `dibs`

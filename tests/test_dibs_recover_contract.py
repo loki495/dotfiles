@@ -77,7 +77,7 @@ class RecoverContractTest(unittest.TestCase):
             'pid': 99999999, 'cwd': str(cwd), 'branch': 'old', 'prompt': prompt,
             'ts': int(time.time()) if timestamp is None else timestamp}}))
 
-    def test_global_dropped_claim_has_git_facts_and_checkpoint(self):
+    def test_global_dropped_claim_has_git_facts_and_last_seen(self):
         self.git('commit', '--allow-empty', '-qm', 'unpushed')
         (self.repo / 'tracked').write_text('dirty\n')
         (self.repo / 'untracked').write_text('new\n')
@@ -89,7 +89,8 @@ class RecoverContractTest(unittest.TestCase):
         self.assertRegex(out.lower(), r'(dirty.{0,20}2|2.{0,20}dirty)')
         self.assertIn('1 unpushed commits', out.lower())
         self.assertRegex(out, r'2020|\b(?:day|week|month|year|hour)s?\b')
-        self.assertRegex(out.lower(), r'checkpoint|last.seen')
+        self.assertIn('last seen', out.lower())
+        self.assertNotIn('checkpoint', out.lower())
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
         self.assertTrue(any(any(a.startswith('--limit=') for a in call) for call in calls))
         self.assertFalse(any(any(a.startswith('--path=') for a in call) for call in calls))
@@ -143,6 +144,34 @@ class RecoverContractTest(unittest.TestCase):
         out = self.hook(RECOVER_FAIL='1')
         self.assertEqual(out, 'dropped list unavailable')
         self.assertEqual(len(out.splitlines()), 1)
+
+    def test_outage_preserves_local_dirty_breadcrumb(self):
+        self.breadcrumb('dirty-session', self.repo)
+        (self.repo / 'tracked').write_text('dirty\n')
+        out = self.wait_for('dirty-session', RECOVER_FAIL='1')
+        self.assertIn('dropped list unavailable', out.lower())
+        self.assertIn(str(self.repo), out)
+        self.assertIn('1 dirty', out.lower())
+        self.assertNotIn('PRIVATE RAW PROMPT', out)
+
+    def test_nonexistent_claimed_path_uses_existing_parent_worktree(self):
+        (self.repo / 'tracked').write_text('dirty\n')
+        self.data.write_text(json.dumps([{'issueId': 490, 'paths': [str(self.repo / 'gone' / 'file.txt')]}]))
+        out = self.wait_for('490')
+        self.assertIn('1 dirty', out.lower())
+        self.assertIn(str(self.repo), out)
+        self.assertNotIn('git unavailable', out.lower())
+
+    def test_git_facts_never_execute_worktree_fsmonitor(self):
+        marker = self.root / 'fsmonitor-executed'
+        hook = self.root / 'fsmonitor-hook'
+        hook.write_text('#!/bin/sh\ntouch "' + str(marker) + '"\nexit 0\n')
+        hook.chmod(0o755)
+        self.git('config', 'core.fsmonitor', str(hook))
+        self.data.write_text(json.dumps([{'issueId': 491, 'paths': [str(self.repo)]}]))
+        out = self.wait_for('491')
+        self.assertIn(str(self.repo), out)
+        self.assertFalse(marker.exists(), 'recovery ran repository-controlled fsmonitor')
 
     def test_slow_dibs_does_not_delay_start_and_cached_result_avoids_second_call(self):
         self.data.write_text(json.dumps([{'issueId': 987, 'title': 'slow', 'how': 'lapsed',

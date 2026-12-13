@@ -1001,14 +1001,16 @@ RECOVERY_UNAVAILABLE = 'dropped list unavailable'
 
 def git_facts(path):
     directory = Path(path)
-    if directory.is_file():
+    while not directory.is_dir() and directory != directory.parent:
         directory = directory.parent
+    git = ['git', '--no-optional-locks', '-c', 'core.fsmonitor=false',
+           '-c', 'core.untrackedCache=false', '-C', str(directory)]
     try:
-        p = subprocess.run(['git', '-C', str(directory), 'status', '--porcelain=v2', '--branch'],
+        p = subprocess.run(git + ['status', '--porcelain=v2', '--branch'],
                            capture_output=True, text=True, timeout=5)
         if p.returncode:
             return None
-        root = subprocess.run(['git', '-C', str(directory), 'rev-parse', '--show-toplevel'],
+        root = subprocess.run(git + ['rev-parse', '--show-toplevel'],
                               capture_output=True, text=True, timeout=5)
         if root.returncode:
             return None
@@ -1039,11 +1041,15 @@ def safe_path(path):
 
 
 def recovery_list():
-    result = cli('dropped', '--limit=20')
-    items = result if isinstance(result, list) else result.get('issues', result.get('items'))
-    if not isinstance(items, list):
-        raise ValueError('invalid dropped response')
     lines = []
+    try:
+        result = cli('dropped', '--limit=20')
+        items = result if isinstance(result, list) else result.get('issues', result.get('items'))
+        if not isinstance(items, list):
+            raise ValueError('invalid dropped response')
+    except (Refused, OSError, ValueError, TypeError, AttributeError, subprocess.TimeoutExpired):
+        lines.append(RECOVERY_UNAVAILABLE)
+        items = []
     for item in items[:20]:
         if not isinstance(item, dict):
             continue
@@ -1056,15 +1062,15 @@ def recovery_list():
             age_text = f'{age // 86400}d {age % 86400 // 3600}h ago'
         except (ValueError, TypeError, AttributeError, OverflowError):
             age_text = 'unknown'
-        checkpoint = item.get('lastSeenAt')
+        last_seen = item.get('lastSeenAt')
         try:
-            checkpoint = datetime.fromisoformat(checkpoint.replace('Z', '+00:00')).isoformat(timespec='seconds')
+            last_seen = datetime.fromisoformat(last_seen.replace('Z', '+00:00')).isoformat(timespec='seconds')
         except (ValueError, TypeError, AttributeError):
-            checkpoint = 'unknown'
+            last_seen = 'unknown'
         paths = item.get('paths') or []
         paths = [p for p in paths if isinstance(p, str)][:10] if isinstance(paths, list) else []
         facts = [facts_text(p, git_facts(p)) for p in paths]
-        lines.append(f'task {issue}: dropped {age_text}, last checkpoint {checkpoint}' +
+        lines.append(f'task {issue}: dropped {age_text}, last seen {last_seen}' +
                      (('; ' + '; '.join(facts)) if facts else ''))
     for f in sorted(STATE_DIR.glob('*.json')):
         try:
@@ -1084,7 +1090,7 @@ def recovery_list():
                     lines.append(f'session {f.stem}: {facts_text(b["cwd"], facts)}')
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
-    return '\n'.join(lines) + ('\nInspect tasks with todo_show before resuming.' if lines else '')
+    return '\n'.join(lines) + ('\nInspect tasks with todo_show before resuming.' if items else '')
 
 
 def recovery_refresh():
