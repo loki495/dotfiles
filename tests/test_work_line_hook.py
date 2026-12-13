@@ -86,6 +86,12 @@ class WorkBase(unittest.TestCase):
     def calls(self, command):
         return [c for c in self.dbs()['log'] if c[0] == command]
 
+    def wait_for_recovery(self):
+        deadline = time.monotonic() + 5
+        while not (self.state / 'recover.msg').exists() and time.monotonic() < deadline:
+            time.sleep(.05)
+        self.assertTrue((self.state / 'recover.msg').exists(), 'recovery worker did not finish')
+
     def write_transcript(self, *entries, append=False):
         with open(self.transcript, 'a' if append else 'w') as f:
             for e in entries:
@@ -1010,6 +1016,7 @@ class NoneLineTest(WorkBase):
             self.hook('checkpoint', hook_event_name=event)
         self.hook('stop', last_assistant_message='Plain reply.\nContinue in this session: more.')
         self.hook('recover', hook_event_name='SessionStart')
+        self.wait_for_recovery()
         self.assertIsNone(self.touch(tid))
         self.assert_untouched()
 
@@ -1377,6 +1384,7 @@ class TemporaryTaskSurvivalTest(WorkBase):
             self.hook('checkpoint', hook_event_name=event)
         self.hook('stop', last_assistant_message='Plain reply.\nContinue in this session: more.')
         self.hook('recover', hook_event_name='SessionStart')
+        self.wait_for_recovery()
         self.assertEqual(self.calls('complete'), [])
         self.assert_made_from_line('Keep me')
         self.assertEqual(self.dbs()['issues'][NEW]['state'], 'OPEN')
