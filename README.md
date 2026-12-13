@@ -589,6 +589,13 @@ All projects:
   on the current branch (or `sha="none: …"`) and a summary. Each line applies once, so a re-sent block
   is safe; a refused line blocks the stop once with the reason. `DIBS_BLOCK_DRY_RUN=1` reports without
   writing; `DIBS_CLI` overrides the CLI (tests).
+- **Orchestrator warning** (`dibs-block.py guard`): an orchestrator editing repository code receives
+  one advisory per session to launch an implementer; `[work none]` exempts small edits. Role comes
+  from `SESSIONEER_ROLE`, or from a two-second `sessioneer --show` lookup refreshed on each prompt.
+  Missing roles and lookup failures pass through. Subagents, dry runs, scratch and plan/session/Dibs
+  files are exempt. Warnings append to `~/.local/state/dibs-block/orchestrator-warnings.jsonl`
+  (`DIBS_ORCHESTRATOR_WARN_LOG` overrides it) so false positives can be measured. A deny hook is a
+  later decision after measurement; this warning does not deny an action.
 - **Automatic names** (`dibs-block.py guard`): after a work line (`<id>`, `new`, or `none`) the hook
   renames the Sessioneer session to `<repo> · <goal>`, the repo name taken from the git common dir and
   the goal cut at about 50 characters on a word boundary. It reads `sessioneer --show <SESSIONEER_SELF>

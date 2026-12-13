@@ -25,9 +25,11 @@ Every action is validated and applied once (re-sent blocks are skipped); refusal
 can be fixed, and everything is reported on the next prompt. DIBS_BLOCK_DRY_RUN=1 reports without writing.
 """
 import contextlib
+import ast
 import fcntl
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -694,7 +696,152 @@ def process_work_claim(s, held, index, issue, description, types):
     return issue
 
 
+def refresh_role(s):
+    """Refresh on each prompt; failed or unreadable lookups do not imply a role."""
+    role = os.environ.get('SESSIONEER_ROLE')
+    if role is None:
+        role = ''
+        target = os.environ.get('SESSIONEER_SELF')
+        if target:
+            try:
+                p = subprocess.run([os.environ.get('SESSIONEER_BIN') or 'sessioneer', '--show', target, '--json'],
+                                   capture_output=True, text=True, timeout=2)
+                record = json.loads(p.stdout)
+                if p.returncode == 0 and isinstance(record, dict) and record.get('ok') is True:
+                    tags = record.get('tags')
+                    if isinstance(tags, list) and 'orchestrator' in tags:
+                        role = 'orchestrator'
+            except (OSError, subprocess.SubprocessError, ValueError):
+                pass
+    s.state['orchestrator_role'] = role.strip().lower()
+
+
+def repo_code_path(path, cwd):
+    if not path or scratch(path):
+        return False
+    target = Path(path).expanduser()
+    if not target.is_absolute():
+        target = Path(cwd) / target
+    target = target.resolve()
+    if scratch(str(target)) or any(part.lower() in ('dibs', 'plans', 'sessions', '.git') for part in target.parts):
+        return False
+    if target.name.lower() in ('plan.md', 'session.md'):
+        return False
+    parent = target if target.is_dir() else target.parent
+    while not parent.exists() and parent != parent.parent:
+        parent = parent.parent
+    try:
+        p = subprocess.run(['git', '-C', str(parent), 'rev-parse', '--show-toplevel'],
+                           capture_output=True, text=True, timeout=2)
+        return p.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def orchestrator_mutation(data):
+    tool, inp = data.get('tool_name'), data.get('tool_input') or {}
+    cwd = data.get('cwd') or os.getcwd()
+    if tool in ('Edit', 'Write', 'MultiEdit', 'NotebookEdit'):
+        return repo_code_path(inp.get('file_path') or inp.get('notebook_path') or '', cwd)
+    if tool != 'Bash':
+        return False
+    cmd = strip_heredocs(inp.get('command') or '')
+    for segment in re.split(r'&&|\|\||[;\n]', cmd):
+        try:
+            words = shlex.split(segment, comments=True)
+        except ValueError:
+            continue
+        if not words:
+            continue
+        if words[0] == 'cd' and len(words) > 1:
+            cwd = str((Path(cwd) / words[1]).resolve())
+            continue
+        while words and (words[0] in WRAPPERS or re.match(r'^\w+=', words[0])):
+            words.pop(0)
+        if not words:
+            continue
+        command, args = os.path.basename(words[0]), words[1:]
+        if command == 'git':
+            git_cwd = cwd
+            while args and args[0] in ('-C', '-c') and len(args) > 1:
+                if args[0] == '-C':
+                    git_cwd = str((Path(git_cwd) / args[1]).resolve())
+                args = args[2:]
+            if args and args[0] in ('add', 'commit') and not ({'--dry-run', '-n'} & set(args[1:])):
+                if repo_code_path(git_cwd, git_cwd):
+                    return True
+            continue
+        paths = [m.group(1).strip("'\"") for m in REDIRECT.finditer(segment)]
+        operands = [a for a in args if not a.startswith('-')]
+        if command in ('cp', 'mv', 'ln', 'install'):
+            paths += operands[-1:]
+        elif command in ('rm', 'touch', 'mkdir', 'rmdir', 'tee', 'chmod', 'chown', 'truncate'):
+            paths += operands
+        elif command == 'sed' and any(a == '--in-place' or a.startswith('--in-place=') or
+                                      re.match(r'-[a-zA-Z]*i', a) for a in args):
+            paths += operands[1:]
+        elif command in ('python', 'python3') and '-c' in args:
+            try:
+                tree = ast.parse(args[args.index('-c') + 1])
+                for node in ast.walk(tree):
+                    if not isinstance(node, ast.Call) or not node.args:
+                        continue
+                    func = node.func
+                    if isinstance(func, ast.Name) and func.id == 'open' and len(node.args) > 1:
+                        mode = node.args[1]
+                        path = node.args[0]
+                        if (isinstance(mode, ast.Constant) and isinstance(mode.value, str) and
+                                any(c in mode.value for c in 'wax+') and isinstance(path, ast.Constant) and
+                                isinstance(path.value, str)):
+                            paths.append(path.value)
+            except (SyntaxError, IndexError, ValueError):
+                pass
+        if any(repo_code_path(p, cwd) for p in paths):
+            return True
+    return False
+
+
 def guard(data):
+    # Preserve the existing claim guard's decision and add context to its single JSON response.
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        claim_guard(data)
+    raw = output.getvalue().strip()
+    if DRY or data.get('agent_id') or not data.get('session_id'):
+        if raw:
+            print(raw)
+        return
+    try:
+        with locked(data['session_id']):
+            s = Session(data)
+            role = os.environ.get('SESSIONEER_ROLE', s.state.get('orchestrator_role', '')).strip().lower()
+            response = json.loads(raw) if raw else {}
+            denied = response.get('hookSpecificOutput', {}).get('permissionDecision') == 'deny'
+            if (role == 'orchestrator' and not s.state.get('untracked') and
+                    not denied and not s.state.get('orchestrator_warned') and orchestrator_mutation(data)):
+                message = 'The orchestrator launches an implementer; use [work none] for a small edit.'
+                s.state['orchestrator_warned'] = True
+                s.save()
+                try:
+                    log = Path(os.environ.get('DIBS_ORCHESTRATOR_WARN_LOG') or
+                               Path.home() / '.local/state/dibs-block/orchestrator-warnings.jsonl')
+                    log.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                    fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+                    with os.fdopen(fd, 'a') as f:
+                        f.write(json.dumps({'session_id': s.id, 'time': int(time.time())}) + '\n')
+                except OSError:
+                    pass
+                reply = response
+                hook = reply.setdefault('hookSpecificOutput', {'hookEventName': 'PreToolUse'})
+                hook['additionalContext'] = '\n\n'.join(filter(None, (hook.get('additionalContext'), message)))
+                raw = json.dumps(reply)
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        pass
+    if raw:
+        print(raw)
+
+
+def claim_guard(data):
     tool, inp = data.get('tool_name'), data.get('tool_input') or {}
     if DRY or data.get('agent_id'):
         return
@@ -982,6 +1129,7 @@ def run_mode(mode, data):
     if mode == 'prompt':
         ids = prompt_ids(data.get('prompt') or '')
         s = Session(data)
+        refresh_role(s)
         # A prompt ends a `none` period, including a `none` line written earlier but never processed.
         s.state.pop('untracked', None)
         s.state['denials'] = 0
