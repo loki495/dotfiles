@@ -10,8 +10,7 @@
                            later ones pass with one warning. It creates a task only for a `new` line. Subagents
                            and Dibs outages pass through.
   dibs-block.py checkpoint PreCompact/SessionEnd: renew leases and refresh the breadcrumb; never releases or completes.
-  dibs-block.py recover    SessionStart: list dropped task ids under the working directory, and the breadcrumbs of dead
-                           sessions that never got a task.
+  dibs-block.py recover    SessionStart: show cached dropped work and refresh it in the background.
 
 Work line, on its own line outside code fences: [work <id|new|none> | <description> | <types>]
 
@@ -808,45 +807,144 @@ def guard(data):
         print(json.dumps({'systemMessage': f'Dibs tracking state failed ({type(e).__name__}: {str(e)[:200]}); the change goes ahead untracked'}))
 
 
-def unrecorded():
-    """Breadcrumbs of dead sessions that never got a task."""
-    out = []
+RECOVERY_TTL = 60
+CRUMB_MAX_AGE = 30 * 86400
+RECOVERY_UNAVAILABLE = 'dropped list unavailable'
+
+
+def git_facts(path):
+    directory = Path(path)
+    if directory.is_file():
+        directory = directory.parent
+    try:
+        p = subprocess.run(['git', '-C', str(directory), 'status', '--porcelain=v2', '--branch'],
+                           capture_output=True, text=True, timeout=5)
+        if p.returncode:
+            return None
+        root = subprocess.run(['git', '-C', str(directory), 'rev-parse', '--show-toplevel'],
+                              capture_output=True, text=True, timeout=5)
+        if root.returncode:
+            return None
+        dirty = sum(1 for line in p.stdout.splitlines() if line.startswith(('1 ', '2 ', 'u ', '? ')))
+        ahead = None
+        branch = 'unknown'
+        for line in p.stdout.splitlines():
+            if line.startswith('# branch.head '):
+                branch = line[len('# branch.head '):]
+            m = re.match(r'# branch.ab \+(\d+) -\d+', line)
+            if m:
+                ahead = int(m[1])
+        return root.stdout.strip(), dirty, ahead, branch
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def facts_text(path, facts):
+    if facts is None:
+        return f'worktree {safe_path(path)}: git unavailable'
+    root, dirty, ahead, branch = facts
+    unpushed = str(ahead) if ahead is not None else 'unknown'
+    return f'worktree {safe_path(root)} on {safe_path(branch)}: {dirty} dirty files, {unpushed} unpushed commits'
+
+
+def safe_path(path):
+    return ''.join(c if c.isprintable() else '?' for c in path)[:300]
+
+
+def recovery_list():
+    result = cli('dropped', '--limit=20')
+    items = result if isinstance(result, list) else result.get('issues', result.get('items'))
+    if not isinstance(items, list):
+        raise ValueError('invalid dropped response')
+    lines = []
+    for item in items[:20]:
+        if not isinstance(item, dict):
+            continue
+        issue = item.get('issueId', item.get('id'))
+        if isinstance(issue, bool) or not str(issue).isdigit():
+            continue
+        ended = item.get('endedAt')
+        try:
+            age = max(0, int(time.time() - datetime.fromisoformat(ended.replace('Z', '+00:00')).timestamp()))
+            age_text = f'{age // 86400}d {age % 86400 // 3600}h ago'
+        except (ValueError, TypeError, AttributeError, OverflowError):
+            age_text = 'unknown'
+        checkpoint = item.get('lastSeenAt')
+        try:
+            checkpoint = datetime.fromisoformat(checkpoint.replace('Z', '+00:00')).isoformat(timespec='seconds')
+        except (ValueError, TypeError, AttributeError):
+            checkpoint = 'unknown'
+        paths = item.get('paths') or []
+        paths = [p for p in paths if isinstance(p, str)][:10] if isinstance(paths, list) else []
+        facts = [facts_text(p, git_facts(p)) for p in paths]
+        lines.append(f'task {issue}: dropped {age_text}, last checkpoint {checkpoint}' +
+                     (('; ' + '; '.join(facts)) if facts else ''))
     for f in sorted(STATE_DIR.glob('*.json')):
         try:
-            st = json.loads(f.read_text())
-            b = st.get('breadcrumb')
-            if b and not st.get('claims') and not Path(f'/proc/{int(b["pid"])}').exists():
-                out.append(f'session {f.stem}: {b["cwd"]} on {b.get("branch") or "unknown branch"}, prompt: {b["prompt"][:200]}')
+            with locked(f.stem):
+                st = json.loads(f.read_text())
+                b = st.get('breadcrumb')
+                if not isinstance(b, dict) or st.get('claims') or Path(f'/proc/{int(b["pid"])}').exists():
+                    continue
+                if time.time() - float(b['ts']) > CRUMB_MAX_AGE:
+                    st.pop('breadcrumb', None)
+                    tmp = f.with_suffix('.tmp')
+                    tmp.write_text(json.dumps(st))
+                    os.replace(tmp, f)
+                    continue
+                facts = git_facts(b['cwd'])
+                if len(lines) < 30 and facts and (facts[1] or facts[2]):
+                    lines.append(f'session {f.stem}: {facts_text(b["cwd"], facts)}')
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
-    return out
+    return '\n'.join(lines) + ('\nInspect tasks with todo_show before resuming.' if lines else '')
+
+
+def recovery_refresh():
+    try:
+        os.umask(0o077)
+        STATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with open(STATE_DIR / 'recover.lock', 'a') as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return
+            cache = STATE_DIR / 'recover.msg'
+            if cache.exists() and time.time() - cache.stat().st_mtime < RECOVERY_TTL:
+                return
+            try:
+                message = recovery_list()
+            except Exception:
+                message = RECOVERY_UNAVAILABLE
+            tmp = STATE_DIR / f'recover.{os.getpid()}.tmp'
+            tmp.write_text(message)
+            os.replace(tmp, cache)
+    except Exception:
+        return
 
 
 def recover(data):
-    cwd = data.get('cwd') or os.getcwd()
-    parts = []
     try:
-        r = cli('dropped', f'--path={cwd}')
-        items = r if isinstance(r, list) else (r.get('issues') or r.get('items') or [])
-        ids = []
-        for i in items:
-            v = i.get('issueId', i.get('id')) if isinstance(i, dict) else i
-            if isinstance(v, int) and not isinstance(v, bool) or isinstance(v, str) and v.isdigit():
-                ids.append(str(v))
-        if ids:
-            parts.append('Dropped Dibs tasks under this directory: ' + ', '.join(ids[:20])
-                         + '. Inspect each with todo_show before resuming; nothing is claimed or run automatically.')
-    except (Refused, OSError, ValueError, AttributeError, subprocess.TimeoutExpired):
-        parts.append('Dibs recovery unavailable (offline or failed): dropped tasks were not checked.')
-    lost = unrecorded()
-    if lost:
-        parts.append('Changes made by dead sessions with no Dibs task (file one if the work matters): ' + ' | '.join(lost[:10]))
-    if parts:
-        emit('SessionStart', additionalContext=' '.join(parts))
+        cache = STATE_DIR / 'recover.msg'
+        try:
+            message = cache.read_text()
+            fresh = time.time() - cache.stat().st_mtime < RECOVERY_TTL
+        except OSError:
+            message, fresh = RECOVERY_UNAVAILABLE, False
+        if not fresh:
+            subprocess.Popen([sys.executable, str(Path(__file__).resolve()), 'recover-refresh'],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+        if message:
+            emit('SessionStart', additionalContext=message)
+    except Exception:
+        emit('SessionStart', additionalContext=RECOVERY_UNAVAILABLE)
 
 
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else ''
+    if mode == 'recover-refresh':
+        return recovery_refresh()
     try:
         data = json.load(sys.stdin)
     except ValueError:

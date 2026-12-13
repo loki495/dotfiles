@@ -1277,8 +1277,14 @@ class RecoverUntrackedTest(WorkBase):
         return tid
 
     def listed(self):
-        out = self.hook('recover', session_id='fresh', hook_event_name='SessionStart')
-        return out['hookSpecificOutput']['additionalContext'] if out else ''
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            out = self.hook('recover', session_id='fresh', hook_event_name='SessionStart')
+            context = out['hookSpecificOutput']['additionalContext'] if out else ''
+            if 'session loud:' in context:
+                return context
+            time.sleep(.1)
+        return context
 
     def assert_only_loud_listed(self):
         self.undeclared('loud', self.start('loud'))
@@ -1290,8 +1296,9 @@ class RecoverUntrackedTest(WorkBase):
         self.hook('prompt', session_id='loud', prompt='Half done refactor')
         self.undeclared('loud', self.start('loud'))
         context = self.listed()
-        for text in ('session loud:', str(self.repo), 'work-test', 'Half done refactor'):
+        for text in ('session loud:', str(self.repo), 'work-test'):
             self.assertIn(text, context)
+        self.assertNotIn('Half done refactor', context)
         self.assert_untouched()
 
     def test_changes_under_none_are_not_listed(self):
@@ -1348,9 +1355,16 @@ class TemporaryTaskSurvivalTest(WorkBase):
         self.touch(tid)
         self.assertIn('--path=' + str(self.repo), self.calls('claim')[0])
         self.update_db(dropped=[{'issueId': int(NEW), 'title': 'Half done'}])
-        out = self.hook('recover', hook_event_name='SessionStart')
-        self.assertIn(NEW, out['hookSpecificOutput']['additionalContext'])
-        self.assertIn('--path=' + str(self.repo), self.calls('dropped')[0])
+        deadline = time.monotonic() + 5
+        context = ''
+        while time.monotonic() < deadline:
+            out = self.hook('recover', hook_event_name='SessionStart')
+            context = out['hookSpecificOutput']['additionalContext'] if out else ''
+            if NEW in context:
+                break
+            time.sleep(.1)
+        self.assertIn(NEW, context)
+        self.assertFalse(any(arg.startswith('--path=') for arg in self.calls('dropped')[0]))
         self.assertEqual(self.dbs()['issues'][NEW]['state'], 'OPEN')
         self.assertTrue(self.dbs()['issues'][NEW]['temporary'])
 

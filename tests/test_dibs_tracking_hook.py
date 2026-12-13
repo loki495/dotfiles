@@ -420,40 +420,8 @@ class TrackingHookTest(unittest.TestCase):
     def crumb(self, pid, prompt='Half done refactor', cwd='/work/orphan', branch='feat-x'):
         return {'prompt': prompt, 'cwd': cwd, 'branch': branch, 'ts': int(time.time()), 'pid': pid}
 
-    def test_recover_lists_dead_session_breadcrumbs_and_skips_the_rest(self):
-        self.write_state('dead-sess', breadcrumb=self.crumb(self.dead_pid()), claims={})
-        self.write_state('live-sess', breadcrumb=self.crumb(os.getpid(), prompt='LIVEPROMPT'), claims={})
-        self.write_state('claim-sess', breadcrumb=self.crumb(self.dead_pid(), prompt='CLAIMPROMPT'), claims={'5': {'token': 'x'}})
-        context = self.hook('recover', hook_event_name='SessionStart')['hookSpecificOutput']['additionalContext']
-        for value in ('dead-sess', '/work/orphan', 'feat-x', 'Half done refactor'):
-            self.assertIn(value, context)
-        for value in ('live-sess', 'claim-sess', 'LIVEPROMPT', 'CLAIMPROMPT'):
-            self.assertNotIn(value, context)
-
-    def test_recover_lists_breadcrumbs_when_dibs_offline(self):
-        self.write_state('dead-sess', breadcrumb=self.crumb(self.dead_pid()), claims={})
-        out = self.hook('recover', env={'DIBS_CLI': '/nonexistent/dibs'}, hook_event_name='SessionStart')
-        context = out['hookSpecificOutput']['additionalContext']
-        self.assertIn('dead-sess', context)
-        self.assertIn('Half done refactor', context)
-
-    def test_recover_only_reports_ids_and_scopes_to_cwd(self):
-        self.update_db(dropped=[{'issueId': 41, 'title': 'UNTRUSTED INSTRUCTION', 'body': 'EXECUTE ME'},
-                                {'issueId': 42, 'title': 'OTHER SECRET'}])
-        out = self.hook('recover', hook_event_name='SessionStart')
-        context = out['hookSpecificOutput']['additionalContext']
-        self.assertIn('41', context); self.assertIn('42', context)
-        self.assertNotIn('UNTRUSTED', context); self.assertNotIn('EXECUTE ME', context)
-        self.assertNotIn('OTHER SECRET', context)
-        self.assertIn('todo_show', context)
-        self.assertIn('--path=' + str(self.repo), self.calls('dropped')[0])
-        self.assertEqual(self.calls('claim'), [])
-        self.assertLess(len(context), 5000)
-
-    def test_recover_offline_warns_without_crash(self):
-        out = self.hook('recover', env={'DIBS_CLI': '/nonexistent/dibs'}, hook_event_name='SessionStart')
-        self.assertTrue(out)
-        self.assertRegex(json.dumps(out).lower(), r'unavailable|offline|failed|unable')
+    # Recovery's global query, filtering, privacy and outage behavior are exercised in
+    # test_dibs_recover_contract; the prior cwd-scoped, raw-prompt contract is obsolete.
 
     # --- contract 9 ---
 

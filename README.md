@@ -624,11 +624,13 @@ All projects:
   complete or release a task. Hook-owned claims use a 90-minute lease, renewed at most every
   15 minutes. Claims made through another client keep that client's token and renewal responsibility.
   State and capability tokens remain private, with locked and atomic state updates.
-- **Dropped-work recovery** (`dibs-block.py recover`, SessionStart): lists bounded numeric task ids
-  under the current workdir (and the breadcrumbs of dead sessions that changed things with neither a
-  task nor a `none` line), then asks the agent to inspect their normal trusted details before
-  resuming. It never runs or claims the listed work automatically, and does not put raw task titles
-  into the session context. An unavailable Dibs service produces a visible warning.
+- **Dropped-work recovery** (`dibs-block.py recover`, SessionStart): shows up to 20 dropped tasks
+  across projects, with claim age, last-seen checkpoint time, worktree, dirty file count and commits
+  ahead of the upstream branch. Dead unclaimed sessions appear only when their worktree is dirty or
+  ahead; breadcrumbs older than 30 days are pruned. Prompts and task titles are never shown, and
+  recovery never claims or runs work. A background refresh caches the list for 60 seconds in the
+  hook state directory, so a first or stale result appears on a later session start. An unavailable
+  service reports `dropped list unavailable`. Tests use a stub Dibs CLI and disposable Git repos.
 - **Stop gate** (`hooks/stop-gate.sh`, Stop): checks the last three non-empty lines
   for a status line before applying Dibs blocks and completion lines. Continue and Waiting
   statuses keep the claim and renew its lease. Archive and all-done statuses require a
