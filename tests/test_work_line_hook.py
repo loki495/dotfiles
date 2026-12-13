@@ -1,5 +1,6 @@
 """Work line protocol: dibs-block.py guard reads `[work ...]` lines from the transcript, claims, delivers rules by type,
 denies changes without a claim, waits for the transcript. Only against a fake Dibs CLI, temp dirs and temp rule files."""
+import importlib.util
 import json
 import os
 from claude_agent_fixture import use_test_process_as_claude
@@ -1365,3 +1366,125 @@ class TemporaryTaskSurvivalTest(WorkBase):
         self.assertEqual(self.calls('complete'), [])
         self.assert_made_from_line('Keep me')
         self.assertEqual(self.dbs()['issues'][NEW]['state'], 'OPEN')
+
+
+class WorkLineRelayTest(WorkBase):
+    # intent: a work line only counts when the assistant wrote it as its own declaration; one quoted, relayed from an
+    # agent-message frame or sitting after a subagent hand-back is someone else's text and creates no claim.
+    def test_work_lines_in_quotes_frames_and_hand_backs_never_claim(self):
+        texts = (
+            '> [work 5 | Quoted | code]',
+            'The peer wrote:\n> [work 5 | Quoted | code]\n> more quoted text',
+            '  > [work 5 | Indented quote | code]',
+            '<agent-message from="reviewer">\n[work 5 | Relayed | code]\n</agent-message>',
+            'Relayed:\n<agent-message from="reviewer" id="m1">\n[work new | Relayed | code]\n</agent-message>\nThanks.',
+            '[Subagent hand-back]\n[work 5 | Handed back | code]',
+            'The worker finished.\n\n[Subagent hand-back]\nSummary follows.\n[work new | Handed back | research]',
+        )
+        for index, text in enumerate(texts):
+            with self.subTest(text=text):
+                self.use_transcript(f'relay-{index}')
+                self.n = 0
+                tid = self.say(text)
+                self.assertIsNone(self.read(tid))
+                self.assert_nothing_happened()
+
+    def test_normal_work_line_beside_a_quoted_or_relayed_one_claims_only_the_normal_one(self):
+        texts = (
+            '> [work 5 | Quoted | code]\n[work 7 | Mine | code]',
+            '<agent-message from="reviewer">\n[work 5 | Relayed | code]\n</agent-message>\n[work 7 | Mine | code]',
+            '[work 7 | Mine | code]\n> [work 5 | Quoted | code]',
+        )
+        for index, text in enumerate(texts):
+            with self.subTest(text=text):
+                self.use_transcript(f'beside-{index}')
+                self.update_db(log=[], claims={})
+                for f in self.state.glob('*.json'):
+                    f.unlink()
+                tid = self.say(text)
+                self.read(tid)
+                self.assertEqual([c[1] for c in self.calls('claim')], ['7'])
+                self.assertEqual(self.held(), {'7'})
+
+    def test_normal_work_line_on_its_own_line_still_claims(self):
+        tid = self.say('Starting now.\n\n[work 5 | Fix the parser | code]\n\nMore text.')
+        self.read(tid)
+        self.assertEqual(self.held(), {'5'})
+        self.assertEqual(len(self.calls('claim')), 1)
+
+    def test_work_line_before_a_hand_back_marker_still_claims(self):
+        tid = self.say('[work 5 | Mine | code]\n[Subagent hand-back]\n[work 7 | Theirs | code]')
+        self.read(tid)
+        self.assertEqual(self.held(), {'5'})
+
+    def test_unclosed_agent_message_frame_hides_work_lines_to_the_end_of_the_entry(self):
+        texts = (
+            '<agent-message from="reviewer">\n[work 5 | Relayed | code]',
+            'Intro.\n<agent-message from="reviewer">\nrelayed text\n[work new | Relayed | code]\nmore\n',
+        )
+        for index, text in enumerate(texts):
+            with self.subTest(text=text):
+                self.use_transcript(f'unclosed-{index}')
+                self.n = 0
+                tid = self.say(text)
+                self.assertIsNone(self.read(tid))
+                self.assert_nothing_happened()
+
+    def test_work_line_after_a_multiline_frame_or_quote_is_claimed_where_raw_line_counts_differ(self):
+        # intent: stripped relay spans keep their newlines, so a work line after them is still found and honoured.
+        texts = (
+            'Before.\n<agent-message from="reviewer">\nline a\nline b\nline c\n</agent-message>\n[work 5 | d | code]',
+            '<agent-message from="reviewer">\na\nb\n</agent-message>\n> quoted one\n> quoted two\n[work 5 | d | code]',
+            '> quoted one\n> quoted two\n> quoted three\n[work 5 | d | code]',
+            'The peer said:\n> [work 7 | Quoted | code]\n> more\n\n[work 5 | d | code]',
+        )
+        for index, text in enumerate(texts):
+            with self.subTest(text=text):
+                self.use_transcript(f'rawline-{index}')
+                self.update_db(log=[], claims={})
+                for f in self.state.glob('*.json'):
+                    f.unlink()
+                self.n = 0
+                tid = self.say(text)
+                self.read(tid)
+                self.assertEqual([c[1] for c in self.calls('claim')], ['5'])
+                self.assertEqual(self.held(), {'5'})
+
+    def test_work_none_after_a_multiline_frame_in_the_prompt_is_still_honoured(self):
+        # intent: the prompt's line count is raw, so a declaration written after the prompt is not skipped as old.
+        prompt = ('Please check the docs.\n<agent-message from="reviewer">\nline a\nline b\nline c\nline d\n</agent-message>\n'
+                  '> quoted\n> quoted\nThanks.')
+        self.write_transcript({'type': 'user', 'message': {'role': 'user', 'content': prompt}})
+        self.hook('prompt', prompt=prompt, transcript_path=str(self.transcript))
+        tid = self.say('Looking.', '[work none | x | research]', append=True)
+        self.assert_untracked_allow(self.touch(tid, transcript_path=str(self.transcript)))
+        self.assert_nothing_happened()
+
+    def test_work_none_after_a_plain_prompt_is_honoured_as_the_baseline(self):
+        prompt = 'Please check the docs.\nThanks.'
+        self.write_transcript({'type': 'user', 'message': {'role': 'user', 'content': prompt}})
+        self.hook('prompt', prompt=prompt, transcript_path=str(self.transcript))
+        tid = self.say('Looking.', '[work none | x | research]', append=True)
+        self.assert_untracked_allow(self.touch(tid))
+        self.assert_nothing_happened()
+
+    # intent: work_lines() indexes are 1-based raw line numbers counted cumulatively over all entries, because prompt mode
+    # stores prompt_line from raw line counts; stripped relay spans keep their newlines.
+    def work_lines(self, *entries):
+        spec = importlib.util.spec_from_file_location('dibs_block', HOOK)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.work_lines(list(entries))
+
+    def test_work_line_index_equals_the_raw_line_number(self):
+        line = '[work 5 | d | code]'
+        cases = (
+            ('multi-line closed frame before the line', ['Before.\n<agent-message from="reviewer">\na\nb\n</agent-message>\n' + line], 6),
+            ('quote before the line', ['> quoted one\n> quoted two\n' + line], 3),
+            ('hand-back marker at the end of an earlier entry', ['intro\n[Subagent hand-back]', 'x\n' + line], 4),
+            ('hand-back marker without a trailing newline', ['a\n[Subagent hand-back]\nb', line], 4),
+            ('plain entries', ['one\ntwo', 'three\n' + line], 4),
+        )
+        for name, entries, expected in cases:
+            with self.subTest(case=name):
+                self.assertEqual(self.work_lines(*entries), [(expected, '5', 'd', 'code')])

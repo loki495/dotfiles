@@ -578,9 +578,13 @@ All projects:
   `note <id>: …` as the claim's one checkpoint comment, `append <id> ## Section` with indented text,
   `done <id> sha=… [tests=…] [docs=…] :: summary`, `atlas <subsystem>: …` queued in
   `~/.local/state/dibs-atlas-hints.jsonl`) through the `todo:agent:*` CLI. It claims a task an incoming
-  user prompt names as `dibs <id>` (not `/dibs`), excluding delivered peer/subagent messages and
-  quoted or fenced text. It renews this session's claims at most every 15 minutes
-  (`DIBS_BLOCK_BEAT_SECONDS`), and reports results on the next prompt. Validation: claim only an open
+  user prompt names as `dibs <id>` (not `/dibs`) at the start of a line or right after a claim verb
+  (work on, continue, claim, take, resume, start, pick up, finish, handle, do); other mentions in prose
+  claim nothing. Text Andres did not type is ignored: `<agent-message>` frames, `<system-reminder>`
+  elements, everything from a `[Subagent hand-back]` marker on, delivered peer/subagent messages, and
+  quoted or fenced text. Work lines ignore the same frames, hand-backs and quoted lines. It renews
+  this session's claims at most every 15 minutes (`DIBS_BLOCK_BEAT_SECONDS`), and reports results
+  on the next prompt. Validation: claim only an open
   task, note/append/done only on a task this session holds, done only with a commit that exists and is
   on the current branch (or `sha="none: …"`) and a summary. Each line applies once, so a re-sent block
   is safe; a refused line blocks the stop once with the reason. `DIBS_BLOCK_DRY_RUN=1` reports without

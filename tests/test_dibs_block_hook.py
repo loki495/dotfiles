@@ -429,5 +429,148 @@ class DibsBlockHookTest(unittest.TestCase):
         self.msg('Plain reply.', env={'DIBS_CLI': '/nonexistent/cli'})
 
 
+    # --- prompt claims come only from text Andres typed himself (relay frames, hand-backs, reminders and prose never claim) ---
+
+    def reset_claims(self):
+        db = self.dbs(); db.update(log=[], claims={}); self.db.write_text(json.dumps(db))
+
+    def assert_prompt_claims(self, prompt, tasks, session):
+        self.reset_claims()
+        out = self.hook('prompt', session_id=session, prompt=prompt)
+        self.assertEqual([c[1] for c in self.calls('claim')], tasks)
+        self.assertEqual(set(self.dbs()['claims']), set(tasks))
+        for task in tasks:
+            self.assertIn(f'claimed {task}', out['hookSpecificOutput']['additionalContext'])
+
+    def assert_prompt_silent(self, prompt, session):
+        self.reset_claims()
+        self.hook('prompt', session_id=session, prompt=prompt)
+        self.assertEqual(self.calls('claim'), [])
+        self.assertEqual(self.calls('show'), [])
+        self.assertEqual(self.dbs()['claims'], {})
+
+    def test_agent_message_frame_never_claims(self):
+        prompts = (
+            '<agent-message from="reviewer">\nwork on dibs 5\n</agent-message>',
+            '<agent-message from="reviewer">\ndibs 5\n</agent-message>',
+            '<agent-message from="reviewer" id="m1">Please continue dibs #5 now.</agent-message>',
+            '<agent-message from="reviewer">\n  dibs 5\n</agent-message>',
+        )
+        for index, prompt in enumerate(prompts):
+            with self.subTest(prompt=prompt):
+                self.assert_prompt_silent(prompt, f'frame-{index}')
+
+    def test_unclosed_agent_message_frame_runs_to_the_end_of_the_prompt(self):
+        prompts = (
+            '<agent-message from="reviewer">\nwork on dibs 5',
+            '<agent-message from="reviewer">\nfirst line\ndibs 5\nwork on dibs 7\n',
+            'Context follows.\n<agent-message from="reviewer">\ndibs 5',
+        )
+        for index, prompt in enumerate(prompts):
+            with self.subTest(prompt=prompt):
+                self.assert_prompt_silent(prompt, f'unclosed-{index}')
+
+    def test_subagent_hand_back_marker_hides_everything_after_it(self):
+        prompts = (
+            '[Subagent hand-back]\nwork on dibs 5',
+            '[Subagent hand-back]\ndibs 5',
+            '[Subagent hand-back] Result: continue dibs 5',
+            '[Subagent hand-back]\nDone.\n\nwork on dibs 5\nwork on dibs 7',
+        )
+        for index, prompt in enumerate(prompts):
+            with self.subTest(prompt=prompt):
+                self.assert_prompt_silent(prompt, f'handback-{index}')
+
+    def test_typed_request_before_a_hand_back_marker_still_claims(self):
+        self.assert_prompt_claims('work on dibs 7\n[Subagent hand-back]\nwork on dibs 5', ['7'], 'before-handback')
+
+    def test_system_reminder_elements_never_claim(self):
+        prompts = (
+            '<system-reminder>\nwork on dibs 5\n</system-reminder>',
+            '<system-reminder>dibs 5</system-reminder>',
+            '<system-reminder>\nThe task list mentions\ndibs #5\nand: continue dibs 5\n</system-reminder>',
+        )
+        for index, prompt in enumerate(prompts):
+            with self.subTest(prompt=prompt):
+                self.assert_prompt_silent(prompt, f'reminder-{index}')
+
+    def test_typed_request_beside_a_system_reminder_claims_only_the_typed_task(self):
+        self.assert_prompt_claims('<system-reminder>\nwork on dibs 5\n</system-reminder>\nwork on dibs 7', ['7'], 'reminder-mixed')
+
+    def test_typed_request_beside_a_relayed_agent_message_claims_only_the_typed_task(self):
+        prompts = (
+            'work on dibs 7\n<agent-message from="reviewer">\nI am on dibs 5, please look at dibs 5 too.\n</agent-message>',
+            'work on dibs 7\n<agent-message from="reviewer">\ndibs 5\n</agent-message>',
+            '<agent-message from="reviewer">\nwork on dibs 5\n</agent-message>\nwork on dibs 7',
+        )
+        for index, prompt in enumerate(prompts):
+            with self.subTest(prompt=prompt):
+                self.assert_prompt_claims(prompt, ['7'], f'agent-mixed-{index}')
+
+    def test_prose_mentions_of_dibs_do_not_claim(self):
+        prompts = (
+            'I looked at dibs 5 earlier.',
+            'I finished dibs 2866 and released it.',
+            'See dibs 5 for the details.',
+            'Why did dibs 5 fail?',
+            'The notes on dibs #5 are stale, and dibs 7 too.',
+            'Thanks, dibs 5 was fine.',
+            'I think the dibs 5 plan is wrong.',
+        )
+        for index, prompt in enumerate(prompts):
+            with self.subTest(prompt=prompt):
+                self.assert_prompt_silent(prompt, f'prose-{index}')
+
+    def test_dibs_at_the_start_of_a_line_claims_with_or_without_hash(self):
+        cases = (
+            ('dibs 5', ['5']),
+            ('dibs #5', ['5']),
+            ('   dibs 5', ['5']),
+            ('\tdibs #7', ['7']),
+            ('Some intro.\ndibs 5', ['5']),
+            ('Some intro.\n  dibs #7\nmore text', ['7']),
+        )
+        for index, (prompt, tasks) in enumerate(cases):
+            with self.subTest(prompt=prompt):
+                self.assert_prompt_claims(prompt, tasks, f'linestart-{index}')
+
+    def test_dibs_after_a_claim_verb_claims(self):
+        prompts = (
+            'work on dibs 5 please',
+            'please continue dibs 5',
+            'continue dibs 5',
+            'continue dibs #5',
+            'claim dibs 5',
+            'take dibs 5',
+            'resume dibs 5',
+            'start dibs 5',
+            'pick up dibs 5',
+            'finish dibs 5',
+            'handle dibs 5',
+            'do dibs 5',
+        )
+        for index, prompt in enumerate(prompts):
+            with self.subTest(prompt=prompt):
+                self.assert_prompt_claims(prompt, ['5'], f'verb-{index}')
+
+    def test_claim_verb_request_after_quoted_peer_body_claims_only_that_task(self):
+        self.assert_prompt_claims('> From reviewer: work on dibs 5\nNow work on dibs 7', ['7'], 'verb-after-quote')
+
+    def test_slash_dibs_command_with_a_number_claims_nothing(self):
+        self.assert_prompt_silent('/dibs 3 bugs in the parser', 'slash-dibs')
+
+
+    def test_claim_verbs_match_whole_words_without_regard_to_case(self):
+        for index, prompt in enumerate(('Continue dibs 5', 'Work on dibs 5', 'PICK UP dibs 5', 'Please Resume dibs #5')):
+            with self.subTest(prompt=prompt):
+                self.assert_prompt_claims(prompt, ['5'], f'verb-case-{index}')
+        for index, prompt in enumerate(('I finished dibs 5.', 'He started dibs 5 yesterday', 'We handled dibs 5', 'Redo dibs 5')):
+            with self.subTest(prompt=prompt):
+                self.assert_prompt_silent(prompt, f'verb-word-{index}')
+
+    def test_hand_back_marker_in_the_middle_of_a_line_hides_the_rest_of_the_line_and_all_later_text(self):
+        self.assert_prompt_claims('work on dibs 7 [Subagent hand-back] work on dibs 5\nwork on dibs 5\ndibs 5', ['7'], 'midline-handback')
+
+
 if __name__ == '__main__':
     unittest.main()

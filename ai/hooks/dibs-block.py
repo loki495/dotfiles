@@ -46,7 +46,8 @@ STATE_DIR = Path(os.environ.get('DIBS_BLOCK_STATE_DIR')
 HINTS = Path(os.environ.get('DIBS_ATLAS_HINTS') or Path.home() / '.local/state/dibs-atlas-hints.jsonl')
 BEAT_EVERY = int(os.environ.get('DIBS_BLOCK_BEAT_SECONDS', '900'))
 BLOCK_RE = re.compile(r'^```dibs[ \t]*\n(.*?)^```[ \t]*$', re.M | re.S)
-PROMPT_RE = re.compile(r'(?<![/\w#])dibs[ \t]+#?(\d+)\b', re.I)
+PROMPT_RE = re.compile(r'(?:^[ \t]*|\b(?:work[ \t]+on|continue|claim|take|resume|start|pick[ \t]+up|finish|handle|do)[ \t]+)'
+                       r'dibs[ \t]+#?(\d+)\b', re.I | re.M)
 SHA_RE = re.compile(r'^[0-9a-f]{7,40}$')
 LEASE = '90'
 MUTATING = {'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Bash'}
@@ -576,8 +577,18 @@ def verify_external(candidates):
     return held
 
 
+def strip_relayed(text, tags=('agent-message',)):
+    """Blank relayed text but keep its line breaks, so line indexes match the raw text."""
+    def blank(m):
+        return re.sub(r'[^\r\n]+', ' ', m[0])
+    for tag in tags:
+        text = re.sub(rf'<{tag}\b[^>]*>.*?</{tag}\s*>|<{tag}\b[^>]*>.*$', blank, text, flags=re.I | re.S)
+    return re.sub(r'\[Subagent hand-back\].*$', blank, text, flags=re.I | re.S)
+
+
 def prompt_ids(prompt):
     lines, fence = [], None
+    prompt = strip_relayed(prompt, ('agent-message', 'system-reminder'))
     for line in prompt.splitlines():
         old = fence
         fence = fence_step(line, fence)
@@ -595,11 +606,11 @@ def prompt_ids(prompt):
 def work_lines(entries):
     fence, result, index = None, [], 0
     for entry in entries:
-        for line in entry.splitlines():
+        for line in strip_relayed(entry).splitlines():
             index += 1
             old = fence
             fence = fence_step(line, fence)
-            if old is not None or fence is not None:
+            if old is not None or fence is not None or re.match(r'^\s*>', line):
                 continue
             m = re.fullmatch(r'\[work (\d+|new|none) \| (.+) \| ([a-z-]+(?:\+[a-z-]+)*)\]\s*', line)
             if m and all(t in RULES.TYPE_KEYS for t in m[3].split('+')):
