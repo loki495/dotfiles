@@ -151,13 +151,16 @@ workers were inheriting the orchestrator's Opus model.
   context, not because it is "multi-step". Do 3 or fewer calls inline.
 - For fresh workers, set model/effort explicitly using supported parameters. Full-history forks
   inherit model/effort and cannot accept overrides in Codex; never pass unsupported parameters.
-- **Lightweight worker** (the default for bounded in-process tasks): a self-contained
+- **Lightweight worker** (the default for bounded in-process tasks that change no code: research, read-only checks, mechanical bulk reports): a self-contained
   prompt of about 400 words (goal, absolute paths, acceptance criteria, what to return in
   300 words or less). It skips this protocol, the claim/heartbeat/complete cycle, and
   the research/lesson lookups. The orchestrator checks the research cache before
   launching, reviews the result, and records the phase in one `todo_comment` and one
   `todo_complete` per task. Use the full worker template in `roles-and-workers.md` only for long-running,
   cross-tool, or parallel workers where a live claim is what prevents a collision.
+  **A step that changes code never uses the lightweight worker.** It gets the full worker
+  protocol: its own task, claim, worktree and branch, so a worker that dies with edits leaves a
+  task trace and a branch to recover.
 - The orchestrator session is short-lived: plan and dispatch, then hand off. Review of
   the result happens from the diff, in a fresh session if the orchestrator's context is
   large.
@@ -178,6 +181,6 @@ approval and a usage check; planning/larger/longer sessions keep their existing 
 An already authorized launch needs no repeated permission. Compare context re-derivation against a
 fresh cheaper worker; forks inherit context/model/effort and do not provide a cheaper model.
 Give bounded workers self-contained briefs (goal, absolute allowed paths, acceptance, return format;
-about 400 words) and returns of at most 300 words. They skip the full protocol/Dibs cycle; the parent
+about 400 words) and returns of at most 300 words. They skip the full protocol/Dibs cycle only when they change no code; the parent
 records results in one batched update. Independent cross-tool/persona workers follow their assigned
 claim protocol. Verify a sample of mechanical bulk results and batch independent tool calls.

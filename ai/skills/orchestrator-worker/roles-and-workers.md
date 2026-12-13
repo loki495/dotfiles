@@ -20,11 +20,17 @@ The orchestrator is the senior agent responsible for:
   agent/tool and model it's about to use and why — see
   [Worker Launch Reporting](launching-workers.md#worker-launch-reporting).
 
+**Manager role (the orchestrator, stated as rules).** The manager sizes the request, writes the plan
+with a step Contract for every child ([Step Contract](plans-and-state.md#step-contract)), launches
+one worker per step, reviews each result against its Done-when and Evidence, and asks Andres what
+is his to decide. It does not implement a plan step itself. Exempt: small edits, read-only
+questions and work below the delegation threshold, which it does directly.
+
 For work that hasn't crossed the delegation threshold, the orchestrator does the
 work directly rather than manufacturing a worker launch for its own sake — see
 [When This Applies](plans-and-state.md#when-this-applies) and the "don't delegate a single quick
 lookup" floor in [Research Delegation](plans-and-state.md#research-delegation). Once delegation is
-warranted, the orchestrator should generally avoid implementing application code
+warranted, the orchestrator does not implement application code
 itself — its job shifts to directing, reviewing, and making architectural
 decisions. See [Model Tiering](model-routing.md#model-tiering) for why this split exists, not just
 as a division of labor.
@@ -59,6 +65,11 @@ A worker is an implementation agent responsible for:
 10. Reporting completion or blockers, and self-reporting via `todo_report_bug` if the
     Dibs tooling itself misbehaves along the way (distinct from a plan question —
     see [Worker Questions and Blockers](roles-and-workers.md#worker-questions-and-blockers)).
+
+**Worker role (stated as rules).** A worker takes one step: one claim, one worktree, one branch (and
+a PR when the repo's delivery mode says so) for code. It is short-lived: it finishes or blocks,
+reports the result block, and ends. It touches only the step's Files likely and meets the step's
+Done-when with its Evidence.
 
 The worker should not redesign the project without consulting the orchestrator. It
 may make reasonable local implementation decisions consistent with the plan; major
@@ -95,10 +106,17 @@ You are a WORKER in the orchestrator/worker protocol
 (skill: orchestrator-worker, or read
 ~/dotfiles/ai/skills/orchestrator-worker/SKILL.md if not auto-loaded).
 
-Project: <absolute path>
+Project: <absolute path>   Branch/worktree: <branch and worktree path>
 Plan: Dibs issue #<plan issue id> (dibs MCP server, or the todo:agent:* CLI if MCP
 isn't reachable from this tool)
 Your task: Dibs issue #<task issue id>
+Step Contract (copy from the task; see plans-and-state.md, "Step Contract"):
+  Done-when: <observable checks>
+  Evidence: <what your closing todo_comment must show>
+  Files likely: <paths you may touch; nothing else>
+  Blocked by: <Dibs ids, or none>
+  Cost: <expected size; model/effort and tier>
+Rules: one step, one claim, one worktree and branch; do not push without Andres's confirmation.
 
 Before doing anything:
 1. todo_show the plan issue and your own task issue.

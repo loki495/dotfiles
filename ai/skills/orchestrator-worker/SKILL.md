@@ -28,8 +28,9 @@ Before claims, Dibs bookkeeping or session disposition, read `work-tracking.md` 
    Applies", "Planning", "Project State" (plan body, checkpoints, claims, completion).
 3. **Before researching anything:** search Dibs `research` and `lesson` records; update them after.
    → `plans-and-state.md`, "Shared Research Cache", "Shared Lessons Store", "Research Delegation".
-4. **Split the work** into bounded tasks with Done-when/Evidence/Files likely →
-   `plans-and-state.md`, "Task Decomposition".
+4. **Split the work** into bounded tasks, each with a step Contract (Done-when, Evidence, Files
+   likely, Repo, Branch/worktree, Model/effort, Blocked by) → `plans-and-state.md`, "Task
+   Decomposition" and "Step Contract". Manager and worker roles: `roles-and-workers.md`.
 5. **Delegate?** Only when the footprint is large, subtasks are independent, or a cheaper model
    plausibly handles a bounded piece. Clear case: do it; ambiguous: one quick check-in; never
    silently. Solo work that clears the plan bar usually stays solo.

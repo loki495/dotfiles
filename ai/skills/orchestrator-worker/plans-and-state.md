@@ -210,3 +210,23 @@ Tasks should be independently understandable, bounded, testable and small enough
 without losing context. Not too large ("build the feature"), not too small ("rename a variable"). Typical
 units: "document the input format", "implement the parser for format X", "add validation for case Y",
 "add tests for malformed input".
+
+### Step Contract
+
+Every plan child carries one **step Contract** (not the designer's API-shape `## Contract` in
+`personas.md`; say "step Contract" when both could be meant). Seven fields:
+
+| Field | Meaning | Where it lives |
+|---|---|---|
+| Done-when | Observable checks that make the step done | Dibs `step` field `doneWhen` |
+| Evidence | What the closing comment must show (commit SHA, test command and output, grep, doc/atlas changes) | `step` field `evidence` |
+| Files likely | Paths the step may touch; nothing else | `step` field `filesLikely` |
+| Repo | Absolute repo path, and delivery mode if it is not obvious | task body line `Repo:` |
+| Branch/worktree | Default branch for small docs/config edits; otherwise a named worktree and branch (PR when the repo's delivery mode says so) | body line `Branch/worktree:` |
+| Model/effort | Agent, model, effort and tier with the reason | body line `Model/effort:` |
+| Blocked by | Dibs ids that must be verified done first, or `none` | `step` field `blockedBy` |
+
+The plan-child template, the worker launch prompt (`message-templates.md`) and the persona-step
+comment carry these same fields. A task missing a field is not ready to launch: the manager fills
+it first. Steps that change code also get the Cost line in the launch prompt (expected size and
+tier), so the manager can weigh quota before launching.

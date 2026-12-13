@@ -25,11 +25,17 @@ Self-contained, about 400 words (rule 926). Keep the existing `[WORKER session=.
     Session name: [worker] <task name>
     [WORKER session=<plan id>/<task id> parent=<parent session id>]
     Model/effort: <agent> <model> <effort> (<tier>, <why>)
-    Dibs: task <id>, plan <id>. Workdir: <path>. Branch: <branch>.
+    Dibs: task <id>, plan <id>. Repo: <absolute path>. Branch/worktree: <branch and worktree path>.
     Goal: <one sentence>
-    Files: <paths you may touch; nothing else>
-    Acceptance: <observable checks>
+    Done-when: <observable checks>
+    Evidence: <what the closing todo_comment must show>
+    Files likely: <paths you may touch; nothing else>
+    Blocked by: <Dibs ids verified done, or none>
+    Cost: <expected size; tier and why>
+    Rules: one step, one claim, one worktree; code changes go on your branch (PR per the repo's delivery mode); do not push without Andres's confirmation.
     Return: the result block below, 300 words or less.
+
+These are the seven fields of the step Contract (`plans-and-state.md`, "Step Contract") plus Cost.
 
 ## Worker result block
 
@@ -46,6 +52,11 @@ A persona step is a comment on the change's task (never a task of its own). The 
     Persona: <designer | test builder | implementer | runner | interpreter | reviewer | closer>
     Inputs: <brief sections it may read, test paths, diff, command>
     Done-when: <observable checks>
+    Evidence: <what the result block must show>
+    Files likely: <paths it may touch>
+    Repo: <absolute path>   Branch/worktree: <branch or worktree>
+    Model/effort: <agent model effort (tier)>
+    Blocked by: <Dibs ids, or none>
     Return: result block below.
 
 The result block is the worker result block plus two lines:
