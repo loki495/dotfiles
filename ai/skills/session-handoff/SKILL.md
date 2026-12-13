@@ -44,7 +44,9 @@ a newer one; the receiver follows the newest.
 
 ## The comment
 
-The first line starts with `Handoff:` (the continuation hook finds the source by it).
+The first line starts with `Handoff:` (the continuation hook finds the source by it). Reuse and edit
+the claim’s living checkpoint as the handoff; retain every State key below. See the example and value
+conventions in `orchestrator-worker/work-tracking.md`; the receiver re-verifies State.
 
     Handoff: <what is left> — <agent>:<session name>
     Session: <agent> · <session/conversation id> · <workdir> · <branch>
@@ -53,7 +55,19 @@ The first line starts with `Handoff:` (the continuation hook finds the source by
     Work requirements: <remaining step's tier, persona, minimum effort, required tools, account eligibility and permission constraints>
     Continuation: <automatic quota continuation authorized under session-flow, or the explicit stop/wait/provider constraint>
     Why parked: quota <session/week %> | decision needed | real-world action | blocked by <what> | done, verify
-    State: committed <sha>; uncommitted <paths>; untested <what> (the receiver re-verifies it with git, tests and Dibs)
+    State:
+      task_id: <local id or null>
+      plan_id: <local id or null>
+      step: <step name or null>
+      workdir: <absolute path>
+      branch: <branch or null>
+      last_sha: <full commit SHA or null>
+      dirty_paths: [<paths>]
+      unpushed_commit_count: <integer or unknown>
+      test_state: <command and result or not run>
+      next_command: <exact command>
+      claim_ids: [<claim ids>]
+      spawned_sessions: [{name: <name>, conversation_id: <id>}]
     Changed since the plan: <the delta a cold session needs — a decision just made, a dead end, a constraint found>
     Next steps: <ordered, copy-pasteable commands, the very next action first>
     Needs Andres: <the one thing only he can do> — or "nothing, any agent can continue"

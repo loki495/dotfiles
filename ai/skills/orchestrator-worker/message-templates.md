@@ -99,3 +99,25 @@ When asking a Claude Code session to record state, give it the block to append, 
     ```
 
 Codex, opencode and agy have no hook: ask them to use the MCP tools or CLI instead.
+
+## Worker and manager checkpoint State
+
+Both use this fixed block in their living checkpoint; see `work-tracking.md` for values and an
+example. Workers refresh it at each milestone and heartbeat. Managers also maintain the plan
+checkpoint described in `plans-and-state.md`.
+
+```yaml
+State:
+  task_id: <local id or null>
+  plan_id: <local id or null>
+  step: <step name or null>
+  workdir: <absolute path>
+  branch: <branch or null>
+  last_sha: <full commit SHA or null>
+  dirty_paths: [<paths>]
+  unpushed_commit_count: <integer or unknown>
+  test_state: <command and result or not run>
+  next_command: <exact command>
+  claim_ids: [<claim ids>]
+  spawned_sessions: [{name: <name>, conversation_id: <id>}]
+```

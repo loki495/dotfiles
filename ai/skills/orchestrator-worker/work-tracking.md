@@ -36,6 +36,33 @@ automatically created temporary task under its correct project/parent before sub
 Expired/lapsed claims leave unfinished tasks, not completed work. Before taking over a dead
 claim, read the previous claimant’s comments and transcript and record that you took over.
 
+## Checkpoint State format
+
+Create one checkpoint comment per claim at the start; edit that same comment at each milestone
+and whenever the claim is heartbeated. Keep the following fixed keys, in order, under `State:`.
+Use `null`, `unknown`, or `[]` when appropriate; never include capability tokens. Values describe
+observed state, and the receiver re-verifies them. `next_command` is the exact next executable command.
+
+```yaml
+State:
+  task_id: <local id or null>
+  plan_id: <local id or null>
+  step: <step name or null>
+  workdir: <absolute path>
+  branch: <branch or null>
+  last_sha: <full commit SHA or null>
+  dirty_paths: [<paths>]
+  unpushed_commit_count: <integer or unknown>
+  test_state: <command and result or not run>
+  next_command: <exact command>
+  claim_ids: [<claim ids>]
+  spawned_sessions: [{name: <name>, conversation_id: <id>}]
+```
+
+Example: `dirty_paths: [ai/skills/session-flow/SKILL.md]`, `test_state: "git diff --check: pass"`,
+`next_command: git status --short`, `claim_ids: [123]`, and
+`spawned_sessions: [{name: "[worker] example", conversation_id: "abc12345"}]`.
+
 ## Canonical identity
 
 Use the local Dibs `id`, never its GitHub number or URL, wherever a record is identified. Use
