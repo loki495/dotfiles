@@ -31,6 +31,8 @@ Before claims, Dibs bookkeeping or session disposition, read `work-tracking.md` 
 4. **Split the work** into bounded tasks, each with a step Contract (Done-when, Evidence, Files
    likely, Repo, Branch/worktree, Model/effort, Blocked by) → `plans-and-state.md`, "Task
    Decomposition" and "Step Contract". Manager and worker roles: `roles-and-workers.md`.
+   Count each parent’s direct children with `state: ALL`; at 80, group future steps under themed
+   sub-parents [rule 1505] → `plans-and-state.md`, "Plan child limit" (naming, links and state).
 5. **Delegate?** Only when the footprint is large, subtasks are independent, or a cheaper model
    plausibly handles a bounded piece. Clear case: do it; ambiguous: one quick check-in; never
    silently. Solo work that clears the plan bar usually stays solo.

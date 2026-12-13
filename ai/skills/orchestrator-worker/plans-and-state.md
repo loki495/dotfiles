@@ -46,6 +46,22 @@ check the plan's acceptance criteria first (the orchestrator's job).
 Break the plan into child tasks as soon as scope is known, even for solo work: one child per concrete
 step, closed with `todo_complete`. A prose progress comment is not a substitute. Add children if scope grows.
 
+### Plan child limit [rule 1505]
+
+Before adding steps, count each parent's direct children with state `ALL` (open and closed). At
+80 children, group future steps under themed sub-parents so the parent stays below the child
+limit. Create each sub-parent as a child of the plan, with a descriptive name such as
+`<plan name>: <theme>`; record its ID and theme in the plan body. Put related new steps under
+that sub-parent, and apply the same 80-child threshold to every sub-parent. Reserve room under
+the plan for new sub-parents; if it cannot accommodate one, follow rule 1505 rather than
+exceeding the limit.
+
+Read the plan's board of states across the plan's direct tasks and every themed sub-parent's
+children, including closed children (`state: ALL`). For each task, apply the status and claim
+rules above; inspect blocked comments or labels as well. A sub-parent is a grouping, not evidence
+that its steps are complete. The plan is complete only when all tasks across those groups meet
+the completion criteria.
+
 ### Checkpoints, questions, and results
 
 All are `todo_comment` calls: on the plan for whole-plan matters (current step, worker model and cost,
