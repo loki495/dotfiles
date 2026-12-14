@@ -292,3 +292,12 @@ Do:
 1. Write each file as an inline Markdown link whose target is the absolute path, in the form `[short label](/home/andres/project/file.md)`; a `~/` target also works. Sessioneer opens such links in its in-app file viewer (home directory only), so he can review them there. Bare paths and `path:line` alone are not clickable.
 2. Link each file the first time it appears in a message and name what it holds in the label. Put commands, globs and directories in code font; link only real files.
 3. Relative targets resolve only inside a file that is already open, so do not use them in chat.
+
+## 2914@3 Rule: Mark questions to Andres in Codex sessions with an [ask] line
+When: A Codex session asks Andres something in text, or resolves a question it asked, and keeps working or ends its turn.
+Do:
+1. Write the question on its own line as `[ask my-id | the question | optA;optB]`. The id is a short slug (letters, digits, `-` or `_`, at most 40 characters). The question has no `|` and is at most 300 characters. Options are optional, separated by `;`, at most 6 and 80 characters each.
+2. Put the line in plain assistant text. Never inside a code fence, a quote, a bullet or the middle of a sentence, or Sessioneer ignores it.
+3. Repeat the same id when you ask the same question again; use a new id for a new question.
+4. Write `[ask-done my-id]` on its own line once the question is resolved. A reply from Andres does not close an ask.
+5. Keep ending a turn that waits on Andres with the "Waiting on Andres: ..." status line.
