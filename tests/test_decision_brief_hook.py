@@ -1,6 +1,8 @@
 """ai/hooks/decision-brief.py: PreToolUse hook that checks AskUserQuestion calls for a decision brief.
 
-Intent notes:
+Intent notes (the current format is Decide, Context, Why, Risk and an optional If no answer; the question()
+helper below writes the older Where, Reversible and No answer markers, which still count; brief() writes the
+current ones):
  - other tools and garbage stdin: exit 0, no stdout;
  - brief check: each question text needs Where:, Decide:, Why:, Reversible: (yes, low stakes | yes, high stakes |
    no) and No answer: (case-insensitive); each question needs an option label with (Recommended); every option
@@ -121,27 +123,31 @@ class DecisionBriefHookTest(unittest.TestCase):
 
     # --- missing parts ---
     def test_each_missing_marker_is_denied_and_named(self):
-        for marker in ('Where:', 'Decide:', 'Why:', 'Reversible:', 'No answer:'):
+        # The question() helper writes the older markers: Where: counts as Context:, Reversible: as Risk:.
+        for marker, named in (('Where:', 'context:'), ('Decide:', 'decide:'), ('Why:', 'why:'), ('Reversible:', 'risk:')):
             with self.subTest(marker=marker):
                 reason = self.deny_reason(self.ask(without(question(), marker), session=f's-{marker}'))
-                self.assertIn(marker.lower(), reason.lower())
+                self.assertIn(named, reason.lower())
+
+    def test_if_no_answer_is_optional(self):
+        self.assert_silent(self.ask(without(question(), 'No answer:')))
 
     def test_reason_lists_only_what_is_missing(self):
         reason = self.deny_reason(self.ask(without(question(), 'Why:'))).lower()
         self.assertIn('why:', reason)
-        for present in ('where:', 'decide:', 'no answer:', 'next:', '(recommended)'):
+        for present in ('context:', 'decide:', 'risk:', 'next:', '(recommended)'):
             self.assertNotIn(present, reason)
 
     def test_missing_several_parts_lists_all(self):
         reason = self.deny_reason(self.ask(without(without(question(), 'Where:'), 'Decide:'))).lower()
-        self.assertIn('where:', reason)
+        self.assertIn('context:', reason)
         self.assertIn('decide:', reason)
 
     def test_invalid_reversible_value_is_denied(self):
         for value in ('maybe', 'yes', 'yes, medium stakes', ''):
             with self.subTest(value=value):
                 reason = self.deny_reason(self.ask(question(rev=value), session=f's-{value}'))
-                self.assertIn('reversible', reason.lower())
+                self.assertIn('risk:', reason.lower())
 
     def test_missing_recommended_option_is_denied(self):
         q = question(options=[{'label': 'Alpha', 'description': 'Next: a.'}, {'label': 'Beta', 'description': 'Next: b.'}])
@@ -314,7 +320,7 @@ class DecisionBriefHookTest(unittest.TestCase):
     def test_marker_must_start_a_line(self):
         q = question()
         q['question'] = q['question'].replace('Where:', 'somewhere:')
-        self.assertIn('where:', self.deny_reason(self.ask(q)).lower())
+        self.assertIn('context:', self.deny_reason(self.ask(q)).lower())
 
     def test_marker_mid_line_is_not_accepted(self):
         q = question()
@@ -344,6 +350,73 @@ class DecisionBriefHookTest(unittest.TestCase):
 
     def test_no_eligible_questions_pass_even_with_several(self):
         self.assert_silent(self.ask(question(header='A', rev='no'), question(header='B', rev='yes, high stakes')))
+
+
+def brief(context='Two test files differ.', decide='Apply the fixes now', why='They are small and green', risk='low',
+          no_answer='I wait', header='Fixes', options=None, multi=False):
+    """A question in the current format: Decide, Context, Why, Risk and an optional If no answer."""
+    lines = [f'Decide: {decide}?', f'Context: {context}', f'Why: {why}.', f'Risk: {risk}']
+    if no_answer:
+        lines.append(f'If no answer: {no_answer}.')
+    if options is None:
+        options = [{'label': 'Apply (Recommended)', 'description': 'Next: I edit the files.'},
+                   {'label': 'Skip', 'description': 'Next: I leave them.'}]
+    return {'question': '\n'.join(lines), 'header': header, 'options': options, 'multiSelect': multi}
+
+
+class CurrentFormatTest(unittest.TestCase):
+    """Decide, Context, Why and Risk are required; If no answer is optional; lines stay short."""
+
+    setUp = DecisionBriefHookTest.setUp
+    run_hook = DecisionBriefHookTest.run_hook
+    ask = DecisionBriefHookTest.ask
+    assert_silent = DecisionBriefHookTest.assert_silent
+    deny_reason = DecisionBriefHookTest.deny_reason
+
+    def test_a_complete_brief_is_allowed(self):
+        self.assert_silent(self.ask(brief(risk='high, touches the shared branch')))
+        self.assert_silent(self.ask(brief(risk='irreversible')))
+
+    def test_if_no_answer_may_be_left_out(self):
+        self.assert_silent(self.ask(brief(risk='high', no_answer='')))
+
+    def test_each_part_is_required_and_named(self):
+        for marker, named in (('Decide:', 'decide:'), ('Context:', 'context:'), ('Why:', 'why:'), ('Risk:', 'risk:')):
+            with self.subTest(marker=marker):
+                reason = self.deny_reason(self.ask(without(brief(risk='high'), marker), session=f'n-{marker}'))
+                self.assertIn(named, reason.lower())
+
+    def test_risk_must_be_low_high_or_irreversible(self):
+        for value in ('maybe', 'medium', 'yes', ''):
+            with self.subTest(value=value):
+                self.assertIn('risk:', self.deny_reason(self.ask(brief(risk=value), session=f'r-{value}')).lower())
+
+    def test_low_risk_is_decided_by_default_and_other_risks_are_asked(self):
+        self.assertIn('Decided by default:', self.deny_reason(self.ask(brief(risk='low'))))
+        self.assertIn('Decided by default:', self.deny_reason(self.ask(brief(risk='Low, undo with git revert'))))
+        for risk in ('high', 'irreversible'):
+            self.assert_silent(self.ask(brief(risk=risk)))
+
+    def test_a_risky_word_keeps_a_low_risk_question_asked(self):
+        self.assert_silent(self.ask(brief(risk='low', decide='Push the branch')))
+
+    def test_a_long_line_is_denied_and_named(self):
+        reason = self.deny_reason(self.ask(brief(risk='high', why='x' * 200)))
+        self.assertIn('why', reason.lower())
+        self.assertIn('140', reason)
+
+    def test_a_long_option_description_is_denied(self):
+        options = [{'label': 'Apply (Recommended)', 'description': 'Next: ' + 'y' * 250}, {'label': 'Skip', 'description': 'Next: no.'}]
+        self.assertIn('option', self.deny_reason(self.ask(brief(risk='high', options=options))).lower())
+
+    def test_a_long_question_is_denied(self):
+        q = brief(risk='high')
+        q['question'] += '\n' + ('extra detail. ' * 60)
+        self.assertIn('question is', self.deny_reason(self.ask(q)))
+
+    def test_limits_can_be_changed_for_tests(self):
+        self.env['BRIEF_LINE_MAX'] = '20'
+        self.assertIn('20', self.deny_reason(self.ask(brief(risk='high'))))
 
 
 if __name__ == '__main__':

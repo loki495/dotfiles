@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """PreToolUse hook for AskUserQuestion: requires a decision brief and keeps low-stakes choices off the user.
 
-A question needs Where:, Decide:, Why:, Reversible: (yes, low stakes | yes, high stakes | no) and No answer:;
-each question needs a (Recommended) option and every option description needs Next:. Markers must start a line.
-Missing parts deny the call; after two consecutive such denials in a session the third call is allowed with a
+A question needs Decide:, Context:, Why: and Risk: (low | high | irreversible, optionally followed by a short
+note); If no answer: is optional. Each question needs a (Recommended) option and every option description needs
+Next:. Markers must start a line. The older Where:, Reversible: (yes, low stakes | yes, high stakes | no) and
+No answer: markers still count as Context:, Risk: and If no answer:. Brevity is enforced: a brief line over
+BRIEF_LINE_MAX characters, an option description over BRIEF_OPTION_MAX, or a question over BRIEF_TOTAL_MAX denies
+the call. Missing or long parts deny the call; after two consecutive such denials in a session the third call is allowed with a
 warning. The count restarts when the last denial is over 30 minutes old (BRIEF_NOW, epoch seconds, replaces the
 clock for tests). A missing or empty session_id is never counted and writes no state.
-A call with a reversible low-stakes question (`yes, low stakes` or `yes, low-stakes`) is denied with an instruction
+A call with a low-risk question (`Risk: low`, or the older `yes, low stakes` or `yes, low-stakes`) is denied with an instruction
 to take the recommended option and note `Decided by default:`, unless a risky word stem (matched at a word start,
 any suffix) appears in the question text or any option label or description; that deny never counts toward the
 fail-open. State lives in BRIEF_STATE_DIR (default ~/.local/state/decision-brief/), written atomically.
@@ -20,8 +23,13 @@ import sys
 import tempfile
 import time
 
-MARKERS = ('Where:', 'Decide:', 'Why:', 'No answer:')
-REVERSIBLE = re.compile(r'(?m)^\s*reversible:\s*(yes, low[ -]stakes|yes, high stakes|no)\b', re.I)
+# Each required part: its name, the accepted markers (current first), and where it is missing in the reply.
+REQUIRED = (('Decide:', ('decide',)), ('Context:', ('context', 'where')), ('Why:', ('why',)))
+RISK = re.compile(r'(?m)^\s*(?:risk:\s*(low|high|irreversible)|reversible:\s*(yes, low[ -]stakes|yes, high stakes|no))\b', re.I)
+BRIEF_LINE = re.compile(r'(?mi)^\s*(decide|context|where|why|risk|reversible|if no answer|no answer):.*$')
+LINE_MAX = int(os.environ.get('BRIEF_LINE_MAX') or 140)
+OPTION_MAX = int(os.environ.get('BRIEF_OPTION_MAX') or 200)
+TOTAL_MAX = int(os.environ.get('BRIEF_TOTAL_MAX') or 700)
 RISKY = re.compile(r'\b(push|forc|delet|remov|rewrit|rebas|reset|send|sent|email|sms|charg|deploy|publish|prod|drop|'
                    r'truncat|wip|overwrit|destroy|kill|merg|migrat|purg|revok|credential|secret|token|password|dns|'
                    r'notif|post|upload|pay|release|archiv)', re.I)
@@ -79,9 +87,9 @@ def text_of(value):
 
 def missing_parts(question):
     text = text_of(question.get('question'))
-    missing = [m for m in MARKERS if not re.search(r'(?m)^\s*' + re.escape(m), text, re.I)]
-    if not REVERSIBLE.search(text):
-        missing.append('Reversible: (yes, low stakes | yes, high stakes | no)')
+    missing = [name for name, words in REQUIRED if not re.search(r'(?mi)^\s*(?:' + '|'.join(words) + r'):', text)]
+    if not RISK.search(text):
+        missing.append('Risk: (low | high | irreversible)')
     options = question.get('options')
     options = [o for o in options if isinstance(o, dict)] if isinstance(options, list) else []
     if not any('(recommended)' in text_of(o.get('label')).lower() for o in options):
@@ -91,10 +99,28 @@ def missing_parts(question):
     return missing
 
 
+def too_long(question):
+    """Brevity problems: a long brief line, a long option description, or a long question."""
+    text = text_of(question.get('question'))
+    problems = []
+    for match in BRIEF_LINE.finditer(text):
+        line = match.group(0).strip()
+        if len(line) > LINE_MAX:
+            problems.append(f'{line.split(":")[0]}: is {len(line)} characters, keep each line under {LINE_MAX}')
+    if len(text) > TOTAL_MAX:
+        problems.append(f'the question is {len(text)} characters, keep it under {TOTAL_MAX}')
+    options = question.get('options')
+    for option in options if isinstance(options, list) else []:
+        description = text_of(option.get('description')) if isinstance(option, dict) else ''
+        if len(description) > OPTION_MAX:
+            problems.append(f'option "{text_of(option.get("label"))[:30]}" is {len(description)} characters, keep descriptions under {OPTION_MAX}')
+    return problems
+
+
 def eligible(question):
     text = text_of(question.get('question'))
-    match = REVERSIBLE.search(text)
-    if not match or not match.group(1).lower().startswith('yes, low'):
+    match = RISK.search(text)
+    if not match or not (match.group(1) or match.group(2) or '').lower().startswith(('low', 'yes, low')):
         return False
     options = question.get('options')
     parts = [text]
@@ -137,22 +163,24 @@ def main():
         missing = missing_parts(question)
         if missing:
             problems.append(f'{name_of(question, index)}: {"; ".join(missing)}')
+        for long in too_long(question):
+            problems.append(f'{name_of(question, index)}: {long}')
     count = read_count(path) if tracked else 0
     if problems:
         if tracked and count >= FAIL_OPEN_AFTER:
             write_count(base, path, 0)
             emit('', additionalContext='The decision brief check let this AskUserQuestion through after two denials. '
-                 'It still lacked: ' + ' | '.join(problems) + '. Write the full brief next time.')
+                 'It still had these problems: ' + ' | '.join(problems) + '. Write the brief the rule asks for next time.')
             return
         if tracked:
             write_count(base, path, count + 1)
-        emit('deny', permissionDecisionReason='The question lacks brief parts. Add and ask again. Missing: ' + ' | '.join(problems))
+        emit('deny', permissionDecisionReason='The question brief has problems. Fix them and ask again (rule 930: Decide, Context, Why, Risk, short lines). Problems: ' + ' | '.join(problems))
         return
 
     names = [name_of(q, i) for i, q in enumerate(questions) if eligible(q)]
     if names:
         emit('deny', permissionDecisionReason=(
-            'Do not ask the user about these reversible, low-stakes questions: ' + ', '.join(names) + '. '
+            'Do not ask the user about these low-risk questions: ' + ', '.join(names) + '. '
             'Take the recommended option for each, continue, and add a line `Decided by default:` to your reply '
             'naming the choice and why. Ask only the remaining questions, if any.'))
         return

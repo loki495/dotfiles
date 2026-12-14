@@ -5,6 +5,8 @@
 # A repeated stop allows with a warning. DIBS_STOP_GATE=off skips the gate; Dibs outages warn and allow.
 # A session whose exact cwd is registered in STOP_GATE_SKIP_DIR (fresh, user-owned entry) is skipped entirely.
 # DIBS_CLAIMS_CMD overrides the command (tests); it receives --held-by=<session id> appended.
+# Questions: a reply that waits on Andres ("Waiting on Andres:" status, or a last paragraph ending in "?") blocks
+# once per turn unless the turn called AskUserQuestion (stop-gate-launch.py --asked; an unreadable transcript allows).
 # Launch offer: "Continue in a different session" blocks once unless this turn called AskUserQuestion or the
 # session already launched one with sessioneer (stop-gate-launch.py; an unreadable transcript allows).
 # Lesson check: the first completion status of a session whose transcript shows work (an edit, a Dibs claim or
@@ -27,6 +29,16 @@ status=$(grep -oE 'Safe to archive this session\.|Continue in this session:|Cont
 if [ "${DIBS_STOP_GATE:-}" != off ] && [ -n "$session" ] && [ -n "$msg" ] && [ -z "$status" ] && [ "$active" != true ]; then
   jq -n '{decision: "block", reason: "Rule 1226: output only the missing status line. If waiting on the user, ask it with AskUserQuestion first. If you handed this session over, use Safe to archive. If your message included a dibs block or [complete ...] line, repeat those lines too."}'
   exit 0
+fi
+if [ "${DIBS_STOP_GATE:-}" != off ] && [ "$active" != true ] && [ -n "$msg" ]; then
+  body=$(grep -v '^[[:space:]]*$' <<<"$msg" | grep -vE '^(Safe to archive this session\.|Continue in (this|a different) session:|Waiting on (Andres|other work):|All planned work is done\.)' | tail -n 1)
+  if [ "$status" = 'Waiting on Andres:' ] || [[ "$body" =~ \?[[:space:]*_\`\)\"]*$ ]]; then
+    transcript=$(jq -r '.transcript_path // empty' <<<"$input")
+    if [ -f "$transcript" ] && [ "$("$(dirname "$0")/stop-gate-launch.py" --asked "$transcript" 2>/dev/null)" = none ]; then
+      jq -n '{decision: "block", reason: "Rule 930: this reply waits on Andres or ends with a question, but the turn called no AskUserQuestion. Ask it with AskUserQuestion now: Decide, Context, Why and Risk lines, a (Recommended) option first, each option description starting Next:. Then end with your status line again."}'
+      exit 0
+    fi
+  fi
 fi
 block=$("${DIBS_BLOCK_CMD:-$(dirname "$0")/dibs-block.py}" stop <<<"$input" 2>/dev/null)
 if [ "$(jq -r '.decision // empty' <<<"$block" 2>/dev/null)" = block ]; then

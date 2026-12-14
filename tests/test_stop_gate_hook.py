@@ -422,8 +422,9 @@ class LaunchOfferTest(unittest.TestCase):
         self.assertEqual(self.stop([prompt()], stop_hook_active=True), {})
 
     def test_other_statuses_need_no_offer(self):
-        for status in (SAFE, DONE, SAME, ANDRES, WORK):
+        for status in (SAFE, DONE, SAME, WORK):
             self.assertEqual(self.stop([prompt()], status=status), {}, status)
+        self.assertEqual(self.stop([prompt(), *ASKED], status=ANDRES), {})
 
     def test_gate_off_needs_no_offer(self):
         self.assertEqual(self.stop([prompt()], env={'DIBS_STOP_GATE': 'off'}), {})
@@ -474,8 +475,10 @@ class LessonPromptTest(unittest.TestCase):
             self.assertIn('Lesson check', out.get('reason', ''), status)
 
     def test_waiting_statuses_do_not_ask_or_use_up_the_question(self):
-        for status in (SAME, ANDRES, WORK):
+        asked = self.WORKED + '\n' + json.dumps(use('AskUserQuestion', 'q1'))
+        for status in (SAME, WORK):
             self.assertEqual(self.stop(status), {}, status)
+        self.assertEqual(self.stop(ANDRES, transcript=asked), {})
         self.assertEqual(self.stop()['decision'], 'block')
 
     def test_work_signals(self):
@@ -514,6 +517,50 @@ class LessonPromptTest(unittest.TestCase):
 
     def test_unreachable_dibs_does_not_ask(self):
         self.assertNotIn('decision', self.stop(claims='exit 1'))
+
+
+class PlainQuestionTest(unittest.TestCase):
+    """A reply that waits on Andres or ends in a question needs an AskUserQuestion call in the same turn (rule 930)."""
+
+    setUp = StopGateTest.setUp
+    run_hook = StopGateTest.run_hook
+    stop = LaunchOfferTest.stop
+
+    def blocked(self, entries, message, **extra):
+        out = self.stop(entries, status=message, **extra)
+        return out.get('decision') == 'block' and 'AskUserQuestion' in out['reason'] and 'Rule 930' in out['reason']
+
+    def test_blocks_waiting_on_andres_without_a_question(self):
+        self.assertTrue(self.blocked([prompt(), *bash('git status')], ANDRES))
+
+    def test_blocks_a_closing_question_even_with_another_status(self):
+        for status in (SAFE, SAME):
+            self.assertTrue(self.blocked([prompt(), *bash('git status')], 'Should I apply the fixes?\n\n' + status), status)
+
+    def test_blocks_a_question_wrapped_in_markdown(self):
+        self.assertTrue(self.blocked([prompt(), *bash('git status')], '**Apply the fixes?**\n' + SAME))
+
+    def test_allows_after_a_question_in_this_turn(self):
+        for message in (ANDRES, 'Apply the fixes?\n' + SAME):
+            self.assertFalse(self.blocked([prompt(), *ASKED], message), message)
+
+    def test_a_question_asked_in_an_earlier_turn_does_not_count(self):
+        self.assertTrue(self.blocked([prompt(), *ASKED, prompt(), *bash('git status')], ANDRES))
+
+    def test_blocks_only_once_per_turn(self):
+        self.assertFalse(self.blocked([prompt(), *bash('git status')], ANDRES, stop_hook_active=True))
+
+    def test_statements_and_inner_question_marks_are_not_questions(self):
+        for message in ('Done. The tests pass.\n' + SAME, 'Why is it slow? Because of the cache.\n' + SAME,
+                        'Found "what?" in the log.\n' + SAME):
+            self.assertFalse(self.blocked([prompt(), *bash('git status')], message), message)
+
+    def test_missing_or_unreadable_transcript_allows(self):
+        proc = self.run_hook('echo "[]"', env={'DIBS_LESSON_PROMPT': 'off'}, extra={'last_assistant_message': ANDRES})
+        self.assertEqual(proc.stdout.strip(), '')
+        proc = self.run_hook('echo "[]"', env={'DIBS_LESSON_PROMPT': 'off'},
+                             extra={'last_assistant_message': ANDRES, 'transcript_path': '/nonexistent/x.jsonl'})
+        self.assertEqual(proc.stdout.strip(), '')
 
 
 if __name__ == '__main__':

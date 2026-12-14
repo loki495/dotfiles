@@ -656,6 +656,11 @@ All projects:
   Dibs is unreachable. Only Claude Code has this gate: Codex's `Stop` hook only reports status to
   Sessioneer, and agy and opencode run no stop gate, so they follow rule 930's text.
 
+  **Plain-text questions:** a reply that ends with `Waiting on Andres:`, or whose last paragraph ends in a
+  question mark, blocks once unless the current turn called `AskUserQuestion` (`stop-gate-launch.py --asked`
+  reads the transcript; an unreadable or missing one allows, and a repeated stop is not blocked again). The
+  block tells the agent to ask with the decision brief and then repeat its status line (rule 930).
+
   **Lesson check:** the first completion status of a session (archive, all done, or continue in a
   different session) blocks once and asks whether an error, correction, blocked action or better way
   occurred. The agent searches Dibs for a duplicate, then adds a recurrence comment or files a record
@@ -709,17 +714,22 @@ All projects:
   a missing timestamp. A prompt that another hook blocks and the user resubmits counts as the last prompt,
   so that recap is skipped (known limitation). Always exits 0. Test: `tests/test_recap_gap_hook.py`.
 - **Decision brief** (`hooks/decision-brief.py`, PreToolUse on AskUserQuestion): denies a question that
-  lacks `Where:`, `Decide:`, `Why:`, `Reversible:` (`yes, low stakes` or `yes, low-stakes`,
-  `yes, high stakes` or `no`) or `No answer:` (each at the start of a line), a `(Recommended)` option, or
-  `Next:` in every option description, and names what is missing. It allows the call after two consecutive
+  lacks `Decide:`, `Context:`, `Why:` or `Risk:` (`low`, `high` or `irreversible`, optionally followed by
+  a note), each at the start of a line, a `(Recommended)` option, or `Next:` in every option description,
+  and names what is missing. `If no answer:` is optional. The older `Where:`, `Reversible:` (`yes, low
+  stakes`, `yes, high stakes`, `no`) and `No answer:` markers still pass as `Context:`, `Risk:` and
+  `If no answer:`. Brevity is enforced too: a brief line over 140 characters, an option description over
+  200 or a question over 700 is denied and named (`BRIEF_LINE_MAX`, `BRIEF_OPTION_MAX`, `BRIEF_TOTAL_MAX`
+  override the limits for tests). It allows the call after two consecutive
   denials in a session; the count restarts when the last denial is over 30 minutes old (`BRIEF_NOW`
   overrides the clock for tests). A missing or empty `session_id` is never counted and writes no state
   (state is atomic, under `~/.local/state/decision-brief/`, `BRIEF_STATE_DIR` overrides). When every
-  question is `Reversible: yes, low stakes` and the question text or any option label or description has no
+  question is `Risk: low` and the question text or any option label or description has no
   risky word stem (matched at a word start with any suffix: push, forc, delet, remov, rewrit, rebas, reset,
   send, sent, email, sms, charg, deploy, publish, prod, drop, truncat, wip, overwrit, destroy, kill, merg,
   migrat, purg, revok, credential, secret, token, password, dns, notif, post, upload, pay, release, archiv),
   it denies with an instruction to take the recommended option and log a `Decided by default:` comment.
+  Sessioneer draws the brief as a headline, a context line, a recommendation callout and a risk chip.
   Test: `tests/test_decision_brief_hook.py`.
 - **Context budget** (`hooks/context-budget.sh`, UserPromptSubmit): reads its numbers from
   `ai/skills/session-flow/thresholds.conf` (the single thresholds file of the `session-flow` skill; the

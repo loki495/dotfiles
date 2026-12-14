@@ -3,7 +3,10 @@
 turn and no successful sessioneer launch anywhere in the session. Print nothing otherwise, including when
 the transcript cannot be read (the stop gate fails open).
 
-Usage: stop-gate-launch.py TRANSCRIPT
+With --asked, print "none" when the current turn called no AskUserQuestion (the launch check is skipped); print
+nothing when it did or when the transcript cannot be read.
+
+Usage: stop-gate-launch.py [--asked] TRANSCRIPT
 """
 import json
 import os
@@ -71,6 +74,24 @@ def starts_turn(entry):
     return bool(parts) and not any(b.get('type') == 'tool_result' for b in parts)
 
 
+def no_question_asked(lines):
+    asked = False
+    seen = False
+    for line in lines:
+        try:
+            entry = json.loads(line)
+            if entry.get('isSidechain') or entry.get('type') not in ('user', 'assistant'):
+                continue
+            seen = True
+            if starts_turn(entry):
+                asked = False
+            if any(b.get('type') == 'tool_use' and b.get('name') == 'AskUserQuestion' for b in blocks(entry)):
+                asked = True
+        except (ValueError, AttributeError, TypeError):
+            continue
+    return seen and not asked
+
+
 def offer_missing(lines):
     asked = False
     launches = {}
@@ -102,8 +123,10 @@ def offer_missing(lines):
 
 if __name__ == '__main__':
     try:
-        with open(sys.argv[1], encoding='utf-8', errors='replace') as transcript:
-            if offer_missing(transcript):
-                print('missing')
+        args = [a for a in sys.argv[1:] if a != '--asked']
+        check = no_question_asked if '--asked' in sys.argv[1:] else offer_missing
+        with open(args[0], encoding='utf-8', errors='replace') as transcript:
+            if check(transcript):
+                print('none' if check is no_question_asked else 'missing')
     except (OSError, IndexError):
         pass
