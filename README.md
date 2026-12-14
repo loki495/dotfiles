@@ -589,6 +589,13 @@ All projects:
   on the current branch (or `sha="none: …"`) and a summary. Each line applies once, so a re-sent block
   is safe; a refused line blocks the stop once with the reason. `DIBS_BLOCK_DRY_RUN=1` reports without
   writing; `DIBS_CLI` overrides the CLI (tests).
+- **Orchestrator warning** (`dibs-block.py guard`): an orchestrator editing repository code receives
+  one advisory per session to launch an implementer; `[work none]` exempts small edits. Role comes
+  from `SESSIONEER_ROLE`, or from a two-second `sessioneer --show` lookup refreshed on each prompt.
+  Missing roles and lookup failures pass through. Subagents, dry runs, scratch and plan/session/Dibs
+  files are exempt. Warnings append to `~/.local/state/dibs-block/orchestrator-warnings.jsonl`
+  (`DIBS_ORCHESTRATOR_WARN_LOG` overrides it) so false positives can be measured. A deny hook is a
+  later decision after measurement; this warning does not deny an action.
 - **Automatic names** (`dibs-block.py guard`): after a work line (`<id>`, `new`, or `none`) the hook
   renames the Sessioneer session to `<repo> · <goal>`, the repo name taken from the git common dir and
   the goal cut at about 50 characters on a word boundary. It reads `sessioneer --show <SESSIONEER_SELF>
@@ -624,11 +631,13 @@ All projects:
   complete or release a task. Hook-owned claims use a 90-minute lease, renewed at most every
   15 minutes. Claims made through another client keep that client's token and renewal responsibility.
   State and capability tokens remain private, with locked and atomic state updates.
-- **Dropped-work recovery** (`dibs-block.py recover`, SessionStart): lists bounded numeric task ids
-  under the current workdir (and the breadcrumbs of dead sessions that changed things with neither a
-  task nor a `none` line), then asks the agent to inspect their normal trusted details before
-  resuming. It never runs or claims the listed work automatically, and does not put raw task titles
-  into the session context. An unavailable Dibs service produces a visible warning.
+- **Dropped-work recovery** (`dibs-block.py recover`, SessionStart): shows up to 20 dropped tasks
+  across projects, with claim age, last-seen checkpoint time, worktree, dirty file count and commits
+  ahead of the upstream branch. Dead unclaimed sessions appear only when their worktree is dirty or
+  ahead; breadcrumbs older than 30 days are pruned. Prompts and task titles are never shown, and
+  recovery never claims or runs work. A background refresh caches the list for 60 seconds in the
+  hook state directory, so a first or stale result appears on a later session start. An unavailable
+  service reports `dropped list unavailable`. Tests use a stub Dibs CLI and disposable Git repos.
 - **Stop gate** (`hooks/stop-gate.sh`, Stop): checks the last three non-empty lines
   for a status line before applying Dibs blocks and completion lines. Continue and Waiting
   statuses keep the claim and renew its lease. Archive and all-done statuses require a
