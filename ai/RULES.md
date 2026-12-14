@@ -133,4 +133,5 @@ Pull: when an index line below applies and its text isn't in your context, run `
 - 1341 [session-launch, peer-send] Name sessions and use shared message templates
 - 1505 [dibs-create, dibs-revise] Keep parent records below the child limit
 - 1772 [session-launch, dibs-complete, dibs-release] Archive the sessions you spawned before finishing
+- 2914 [pull: a Codex session asks Andres a question in text or resolves one] Mark questions to Andres in Codex sessions with an [ask] line
 <!-- rules-export:end -->
