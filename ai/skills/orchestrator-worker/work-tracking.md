@@ -174,8 +174,10 @@ review artifacts and future dates; do not replace an unanswered decision with a 
 per `session-flow`, "Questions"). Waiting on other work means this session must act after that
 dependency; a replacement that can continue cold without it instead permits Safe to archive.
 
-Before Safe to archive or All planned work is done, complete/release claims, update records, clean
-test resources and archive the sessions this session spawned. Continue in a different session
+Safe to archive and All planned work is done mean the whole plan has no open unowned step; when the
+work belongs to a plan, add a `Done covers:` line above the status and read the plan's children
+first (`session-flow`, "Done with open plan steps"). Before either, complete/release claims, update
+records, clean test resources and archive the sessions this session spawned. Continue in a different session
 requires the `session-flow` ROTATE steps (ask unless quota continuation is already authorized,
 handoff, release, launch, archive). For unfinished
 work that is being parked, write the handoff on the claimed task as `session-handoff` describes,

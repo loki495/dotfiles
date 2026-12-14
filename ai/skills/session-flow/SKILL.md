@@ -39,7 +39,8 @@ themselves. Do not wait for an exhausted session to write its first useful check
 | PARK | Quota at `QUOTA_PARK` or more and no other agent or profile has room | File the handoff, release, say when quota resets. Offer `sessioneer --schedule-reset AGENT[:PROFILE] --approve` with exactly one of `--wake TARGET`, `--handoff ID`, or `--plan ID` when parking for quota and a future reset is available; schedule only with approval. |
 | ROTATE | A trigger fired (context at `CTX_ROTATE`, cold cache with big context, quota) and another agent or profile has room | File the handoff and launch the receiver; Sessioneer archives this session as soon as it is idle and holds no claim. |
 | WAIT | Waiting on Andres or another session (`--intent wait`), or the session is blocked | Status line only; the claim may stay. When the wait is on other sessions, run `sessioneer --waiting-on NAMES` (tracked session names, never conversation ids) (comma separated session names) so the dashboard shows it; `sessioneer --waiting-on none` when you resume. |
-| DONE | The plan or request is finished (`--intent done`) | Closer checks, clear spawned sessions, then "Safe to archive" or "All planned work is done". |
+| DONE | The plan or request is finished (`--intent done`): no step of its plan is open and unowned | Closer checks, clear spawned sessions, then "Safe to archive" or "All planned work is done". |
+| DONE_PLAN_OPEN | This session's step or scope is finished but its plan still has an open step with no live claim | Not DONE. Follow "Done with open plan steps" below; the status is "Continue in a different session". |
 | UNKNOWN | No facts could be read | Measure by hand (Inputs) and decide from those. |
 
 Output of a decision: state, why, trigger, the receiver's agent and profile, the reset time, the
@@ -259,6 +260,23 @@ launcher (the launcher uses `--rotate` or `--replaces` at launch instead), the r
 source already replaced by another live session. Without Sessioneer:
 recheck the source (`sessioneer --show`, `todo_claim_status`) and `sessioneer --kill` it only when it
 is idle and claim-free, never with `--force`, never another agent's session.
+
+## Done with open plan steps
+
+"All planned work is done" and "Safe to archive" describe the whole plan, not only this session's
+step. Before either, read the plan's children (`todo_show` on the plan). A child counts as covered
+when it is closed, holds a live claim, or is blocked with a named owner. Any other open child is
+leftover work.
+
+1. State what done covers on a `Done covers: <this session's step or scope | whole plan <id>>` line
+   directly above the status line whenever the work belongs to a plan.
+2. With leftover work and a live manager, the worker's result block names the open steps and the
+   worker is not archived until the manager takes them (see `orchestrator-worker`, "Manager role").
+3. With no live manager, or when this session is the manager, ask Andres with the question tool
+   whether to launch a receiver for the leftover steps (rule 930), then follow ROTATE: handoff,
+   release, launch, archive. The status is `Continue in a different session: plan <id> steps <ids>`.
+4. If Andres declines, say which steps stay open and unowned in the status and the closing comment;
+   never report them as done.
 
 ## Clear what you spawned
 

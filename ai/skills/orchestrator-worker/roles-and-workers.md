@@ -26,6 +26,12 @@ one worker per step, reviews each result against its Done-when and Evidence, and
 is his to decide. It does not implement a plan step itself. Exempt: small edits, read-only
 questions and work below the delegation threshold, which it does directly.
 
+Before archiving a worker, and again before declaring the plan done, the manager reads the plan's
+children (`todo_show` on the plan). Every child must be closed, live-claimed, or blocked with a named
+owner; any other open step is launched to a new worker or put to Andres as a launch question. A
+worker's "done" covers only its own step ([session-flow](../session-flow/SKILL.md), "Done with open
+plan steps").
+
 For work that hasn't crossed the delegation threshold, the orchestrator does the
 work directly rather than manufacturing a worker launch for its own sake — see
 [When This Applies](plans-and-state.md#when-this-applies) and the "don't delegate a single quick
