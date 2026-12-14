@@ -69,6 +69,11 @@ decisions, limitations, blockers), on the task for task-scoped ones (blocker, re
 [Worker Questions and Blockers](roles-and-workers.md#worker-questions-and-blockers)). Concise checkpoints,
 not a narration log; the body is canonical, comments are evidence.
 
+The manager keeps one living plan checkpoint comment, edited at each wave or worker change. Record
+`wave`, `workers_launched` (session names and conversation ids), and each worker's `step` and status.
+Include the same fixed State block as `work-tracking.md` (use null or empty values where inapplicable).
+For example: `wave: 2`, `workers_launched: [{name: "[worker] example", conversation_id: "abc12345", step: "verify", status: "running"}]`.
+
 A bug in the Dibs tooling itself is not a plan question: file it with `todo_report_bug` instead of working
 around it.
 
