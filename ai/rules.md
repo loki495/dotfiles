@@ -244,12 +244,13 @@ Do:
 2. Name every session; prefix workers with `[worker] `. Start prompts with `Session name: <name>` and include model/effort, task/plan, paths and acceptance criteria.
 3. Use supported naming flags; on reassignment send the name first and update claim identity.
 
-## 1344@6 Rule: Use canonical record and session identities
+## 1344@7 Rule: Use canonical record and session identities
 When: Claiming or mentioning records/sessions.
 Do:
 1. Read identity checks in `orchestrator-worker/work-tracking.md`; use local Dibs ids and conversation ids, never GitHub ids/URLs or names alone. Unambiguous eight-character session prefixes are allowed.
-2. In user-facing updates, write each session reference as an inline Markdown link in the form `[Dashboard title](https://sessioneer.example/session?agent_session_id=conversation-id)`, using the exact title shown in the Sessioneer dashboard or archive as the label. Escape brackets and backslashes in titles when needed. Read the dashboard title so custom names take precedence. On the verified dashboard base URL, use `/session?agent_session_id=<conversation id>` so the same link opens the current live session or the archived transcript. If an active session has no conversation ID yet, use `/session?session=<tracked name>`. If a link or title is unavailable, identify the session by the most specific verified title, project, or Dibs task. Include an ID when the user needs it for a command or troubleshooting, and group related IDs.
-3. Claim as `<agent>:<session name>:<conversation id>`; first checkpoint includes identity/workdir/branch; update after reassignment.
+2. Whenever mentioning a session to the user, make its verified Sessioneer dashboard title an inline Markdown link to the verified dashboard base URL plus `/session?agent_session_id=<conversation id>`; use `/session?session=<tracked name>` for an active session without a conversation ID. Read the dashboard title so custom names take precedence, and escape link labels as needed. Never use an example or unverified host. If the title or link is unavailable, identify the session by its most specific verified title, project, or task; include its ID when needed for commands or troubleshooting.
+3. Whenever mentioning a Dibs item to the user, give its descriptive title and local ID. Use a verified link or control that opens its popup where the current surface supports one; otherwise link to the verified Dibs PWA workspace with `?issue=<local id>` so it opens that item. If no working link is available, say what the item is about rather than giving an unexplained ID.
+4. Claim as `<agent>:<session name>:<conversation id>`; first checkpoint includes identity/workdir/branch; update after reassignment.
 
 ## 1468@4 Rule: Choose independent personas for substantial coding work
 When: Sizing features, bugfixes, refactors or failure loops.
