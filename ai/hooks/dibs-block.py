@@ -3,7 +3,9 @@
 
   dibs-block.py stop       Stop (called from stop-gate.sh): apply the ```dibs block(s) in the final message.
   dibs-block.py prompt     UserPromptSubmit: claim tasks named as `dibs <id>` outside delivered or quoted text,
-                           report the last block's results.
+                           report the last block's results. A session launched with SESSIONEER_TASK=<N>
+                           (`sessioneer --task N`) is bound instead: the first prompt that can claims N, text
+                           claims are skipped, and the guard refuses work lines naming another task.
   dibs-block.py heartbeat  PreToolUse: renew the claims this session made, at most every DIBS_BLOCK_BEAT_SECONDS.
   dibs-block.py guard      PreToolUse: process work lines and require a claim for changes. A `none` line allows
                            changes with no task until the next prompt. With neither, two changes are denied and
@@ -97,6 +99,8 @@ class Session:
         self.state.setdefault('report', [])
         self.state.setdefault('crumbs', {})
         self.warns = []
+        task = os.environ.get('SESSIONEER_TASK', '')
+        self.task = str(int(task)) if task.isascii() and task.isdigit() and int(task) > 0 else None
 
     def save(self):
         old = os.umask(0o077)
@@ -129,6 +133,36 @@ class Session:
         r = cli('claim', issue, f'--agent={self.agent}', f'--pid={agent_pid()}', f'--minutes={LEASE}', f'--path={self.cwd}')
         self.state['claims'][issue] = r['capability_token']
         return f'claimed {issue} (capability token {r["capability_token"]}, for MCP calls on this claim)'
+
+    def bind(self):
+        """Claim the launch task once; return a report line, or None when there is nothing new to say."""
+        if not self.task or DRY or self.state.get('bound') == self.task:
+            return None
+        try:
+            msg = self.claim(self.task)
+        except Refused as e:
+            try:
+                self.held()
+            except (Refused, OSError, ValueError, subprocess.TimeoutExpired):
+                return None
+            text = f'task {self.task} is not bound to this session: {e}'
+            if 'claimed' in str(e):
+                text += (". Read the previous claimant's comments first and follow the takeover path in work-tracking.md "
+                         "(orchestrator-worker skill, 'Intent, scope, claims and recovery') before taking over.")
+            if self.state.get('bind_refused') == text:
+                return None
+            self.state['bind_refused'] = text
+            return text
+        except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+            return None
+        self.state['bound'] = self.task
+        self.state.pop('bind_refused', None)
+        key = hashlib.sha256(f'{self.id}\nbind\n{self.task}'.encode()).hexdigest()[:24]
+        try:
+            self.register(self.task, self.state.get('intent') or '(no prompt recorded)', key)
+        except (Refused, OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+            pass  # beat() registers a missing breadcrumb on the next renewal
+        return f'bound to task {self.task}: {msg}'
 
     def require_held(self, issue):
         if issue not in self.state['claims'] and issue not in self.held():
@@ -875,6 +909,12 @@ def claim_guard(data):
                     if issue == 'none':
                         s.untrack()
                         notices.append('No Dibs task for this work: changes are allowed with no task until the next prompt.')
+                    elif s.task and not (issue.isdigit() and str(int(issue)) == s.task):
+                        s.state['work_index'] = index
+                        s.save()
+                        s.warns.append(f'work line refused: this session is bound to task {s.task}; [work {issue}] is not '
+                                       'allowed (use [work none] for scratch work)')
+                        continue
                     else:
                         try:
                             issue = process_work_claim(s, held, index, issue, description, types)
@@ -1127,7 +1167,6 @@ def run_mode(mode, data):
         s.save()
         return warn(s)
     if mode == 'prompt':
-        ids = prompt_ids(data.get('prompt') or '')
         s = Session(data)
         refresh_role(s)
         # A prompt ends a `none` period, including a `none` line written earlier but never processed.
@@ -1137,11 +1176,15 @@ def run_mode(mode, data):
         goal = ' '.join((data.get('prompt') or '').split())[:500]
         if goal:
             s.state['intent'] = goal
-        if not ids and not s.state['report']:
+        bind_line = s.bind()
+        ids = [] if s.task else prompt_ids(data.get('prompt') or '')
+        if not ids and not s.state['report'] and not bind_line:
             s.save()
             return
         lines = s.state['report']
         s.state['report'] = []
+        if bind_line:
+            lines.append(bind_line)
         for issue in ids:
             ok, err = s.run(f'claim {issue}')
             lines += [x for x in (ok, err) if x]

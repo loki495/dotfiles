@@ -173,11 +173,11 @@ own orphaned children.
 When the next phase should run as its own session that Andres can watch and answer (a hand-off
 to a fresh session, a long-running worker, a follow-up that outlives this context), start it with
 `sessioneer` instead of only handing him a paste-ready prompt:
-`sessioneer --workdir <dir> --model <model> --effort <level> --mode auto --tag "<role>,project <name>" "<prompt that points at the Dibs plan or hand-off>"`
+`sessioneer --workdir <dir> --model <model> --effort <level> --mode auto [--task <step id>] --tag "<role>,project <name>" "<prompt that points at the Dibs plan or hand-off>"`
 (default `--model sonnet --effort medium` and always `--mode auto` unless Andres asks otherwise;
 `--tag` names the role, such as `worker`, and the project, rule 2302),
 or `sessioneer --resume <conversation-id> "<message>"` to continue an existing one (it reuses the
-live session). It prints the session name; it launches Claude by default and Codex with `--agent codex`; `--effort` works for both (Claude: low to max; Codex: only a level its model lists) while Codex takes no `--profile`, `--no-tools` or `--mode` other than `plan`/`full`, and is host-only. The prompt must be
+live session). `--task <step id>` (Claude only) sets `SESSIONEER_TASK`: the Dibs block hook then claims that step once at the session's first prompt, ignores `dibs <id>` text claims for the session, renews only that claim, and refuses a `[work <other id>]` or `[work new]` line (`[work none]` stays allowed). If the claim is refused because a live claim exists, the first prompt reports it with the takeover path in `work-tracking.md` (read the previous claimant's comments first); the hook retries on each later prompt. Without the hook or on other agents, claim by MCP/CLI as before. It prints the session name; it launches Claude by default and Codex with `--agent codex`; `--effort` works for both (Claude: low to max; Codex: only a level its model lists) while Codex takes no `--profile`, `--no-tools` or `--mode` other than `plan`/`full`, and is host-only. The prompt must be
 self-contained like any worker prompt (plan id, file paths, return format), and launching it
 counts as a worker launch for the reporting rules below. Bounded workers that return a result
 to the orchestrator still use `Agent`; this is for sessions whose output is the human's to steer.
