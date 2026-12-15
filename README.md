@@ -589,6 +589,13 @@ All projects:
   on the current branch (or `sha="none: …"`) and a summary. Each line applies once, so a re-sent block
   is safe; a refused line blocks the stop once with the reason. `DIBS_BLOCK_DRY_RUN=1` reports without
   writing; `DIBS_CLI` overrides the CLI (tests).
+  **Bound sessions:** a session started with `SESSIONEER_TASK=<id>` (`sessioneer --task <id>`) claims that
+  task once at its first prompt (retried on later prompts while Dibs is unreachable or the claim is
+  refused; a live claim by someone else is reported once with the takeover path). The claim is stored as
+  `bound` in the session state. For such a session `dibs <id>` text claims are skipped, only the bound
+  claim is renewed, and the guard refuses `[work <other id>]` and `[work new]` lines with a warning;
+  `[work none]` and `[work <bound id>]` stay allowed. An invalid value (not a positive integer) leaves
+  the session unbound, which behaves as before. Dibs outages never block the prompt.
 - **Orchestrator warning** (`dibs-block.py guard`): an orchestrator editing repository code receives
   one advisory per session to launch an implementer; `[work none]` exempts small edits. Role comes
   from `SESSIONEER_ROLE`, or from a two-second `sessioneer --show` lookup refreshed on each prompt.
