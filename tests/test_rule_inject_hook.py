@@ -187,6 +187,20 @@ class RuleInjectTest(HookBase):
         self.assertIn('1226', out['additionalContext'])
         self.assertIsNone(self.run_hook(hook_event_name='PreToolUse', tool_name='Read', tool_input={}))
 
+    def test_tracked_session_gets_the_section_template(self):
+        env = {**self.env, 'SESSIONEER_SELF': 'worker'}
+        ctx = self.run_hook(env=env, hook_event_name='UserPromptSubmit', prompt='hello')['additionalContext']
+        self.assertIn('## Result', ctx)
+        self.assertIn('## Status', ctx)
+        self.assertIn('1226', ctx)
+        for phrase in STATUS_PHRASES:
+            self.assertIn(phrase, ctx)
+
+    def test_untracked_session_keeps_the_status_line_only(self):
+        ctx = self.prompt('hello')['additionalContext']
+        self.assertNotIn('## Result', ctx)
+        self.assertIn('status line', ctx)
+
     def test_every_prompt_gets_the_status_line_reminder(self):
         for prompt in ('hello', 'hello again'):
             out = self.run_hook(hook_event_name='UserPromptSubmit', prompt=prompt)

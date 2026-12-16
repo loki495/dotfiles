@@ -802,7 +802,7 @@ All projects:
   exports (`ai/rules.md`, `~/.dotfiles-private/ai/rules.private.md`, `RULE_FILES` overrides). Each rule
   goes in once per context lifetime by id and revision (delivered set under
   `$XDG_RUNTIME_DIR/dibs-rules/`, `RULE_STATE_DIR` overrides; one set per subagent), as context, never
-  a denial. Every prompt gets a reminder of the rule-1226 status line with all six phrases. A
+  a denial. Every prompt gets a rule-1226 reminder: in a Sessioneer-tracked session (`SESSIONEER_SELF` set) the compact section template (`## Result` first, non-empty optional sections, `## Status` with one of the six phrases, or `Format: plain`); otherwise the single status line with all six phrases. A
   `todo_create` or `todo_revise` call whose label names contain a hyphen gets a "Label names use
   spaces, not hyphens" warning on every such call. On each prompt the hook reads the quota
   (`$SESSIONEER_BIN --usage`, profile from `RULE_QUOTA_PROFILE`, else `CLAUDE_CONFIG_DIR` (`~/.claude-work` is `work`), else `personal`; cached 300 s) and, at
