@@ -16,6 +16,11 @@ its local Dibs id, never the GitHub number (rule 727).
 - Reassigning a live session: send `Session name: <new name>` as the first line of the message, and
   update the Dibs claim identity (`<agent>:<new name>:<conversation id>`) so UI and Dibs agree.
 - Free-text names use spaces, not hyphens (rule 748).
+- Self-rename: a launcher's name is a routing label (`continue dibs 123, then 456`). Add this line to
+  every launch prompt: `After reading the task, run sessioneer --session <your conversation id>
+  --set-name "<what you work on, in plain words>"`. The new name describes the work
+  (`Fix backup restore failing on db.cnf`), keeps `[worker] ` for workers and lists no record ids.
+  Afterward use it in claim identity and peer messages (rule 1341).
 
 ## Worker launch prompt
 

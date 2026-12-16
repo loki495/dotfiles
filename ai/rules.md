@@ -237,12 +237,13 @@ Do:
 2. Take screenshots only for visual verification, once per meaningful state, including a final visual check when UI work requires it; never use them to read text or after every click.
 3. Prefer clipped/element captures at the viewport under test.
 
-## 1341@3 Rule: Name sessions and use shared message templates
+## 1341@4 Rule: Name sessions and use shared message templates
 When: Launching, reassigning or messaging sessions/workers.
 Do:
 1. Use `orchestrator-worker/message-templates.md` for launches, results, peers, handoffs and bookkeeping; extend recurring shapes there.
 2. Name every session; prefix workers with `[worker] `. Start prompts with `Session name: <name>` and include model/effort, task/plan, paths and acceptance criteria.
 3. Use supported naming flags; on reassignment send the name first and update claim identity.
+4. A launcher's name is a routing label (for example `continue dibs 123, then 456`), not a description. Every launch prompt tells the session to rename itself as soon as it has read its task: `sessioneer --session <own name or conversation id> --set-name "<name>"`, where the name says in plain words what it works on (`Fix backup restore failing on db.cnf`), keeps a `[worker] ` prefix for workers, and never lists record ids. After renaming, use the new name in claim identity and peer messages.
 
 ## 1344@7 Rule: Use canonical record and session identities
 When: Claiming or mentioning records/sessions.
