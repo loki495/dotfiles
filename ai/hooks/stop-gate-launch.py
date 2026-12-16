@@ -6,7 +6,9 @@ the transcript cannot be read (the stop gate fails open).
 With --asked, print "none" when the current turn called no AskUserQuestion (the launch check is skipped); print
 nothing when it did or when the transcript cannot be read.
 
-Usage: stop-gate-launch.py [--asked] TRANSCRIPT
+With --peer, print "peer" when the last user prompt of the transcript starts with "[sessioneer peer:".
+
+Usage: stop-gate-launch.py [--asked|--peer] TRANSCRIPT
 """
 import json
 import os
@@ -92,6 +94,18 @@ def no_question_asked(lines):
     return seen and not asked
 
 
+def peer_turn(lines):
+    text = None
+    for line in lines:
+        try:
+            entry = json.loads(line)
+            if not entry.get('isSidechain') and starts_turn(entry):
+                text = ''.join(b.get('text', '') for b in blocks(entry) if b.get('type') == 'text')
+        except (ValueError, AttributeError, TypeError):
+            continue
+    return text is not None and text.lstrip().startswith('[sessioneer peer:')
+
+
 def offer_missing(lines):
     asked = False
     launches = {}
@@ -123,10 +137,10 @@ def offer_missing(lines):
 
 if __name__ == '__main__':
     try:
-        args = [a for a in sys.argv[1:] if a != '--asked']
-        check = no_question_asked if '--asked' in sys.argv[1:] else offer_missing
+        args = [a for a in sys.argv[1:] if not a.startswith('--')]
+        check = {'--asked': no_question_asked, '--peer': peer_turn}.get(sys.argv[1] if len(sys.argv) > 2 else '', offer_missing)
         with open(args[0], encoding='utf-8', errors='replace') as transcript:
             if check(transcript):
-                print('none' if check is no_question_asked else 'missing')
+                print({no_question_asked: 'none', peer_turn: 'peer'}.get(check, 'missing'))
     except (OSError, IndexError):
         pass

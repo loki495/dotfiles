@@ -74,7 +74,9 @@ class StopGateTest(unittest.TestCase):
         out = json.loads(self.run_hook('echo "[]"', extra={'last_assistant_message': 'Done.'}).stdout)
         self.assertEqual(out['decision'], 'block')
         self.assertIn('Rule 1226', out['reason'])
-        self.assertIn('output only the missing status line', out['reason'])
+        self.assertNotIn('only the missing status line', out['reason'])
+        self.assertIn('complete reply', out['reason'])
+        self.assertIn('## Status', out['reason'])
         self.assertIn('ask it with AskUserQuestion first', out['reason'])
         self.assertIn('handed this session', out['reason'])
         again = self.run_hook('echo "[]"', extra={'last_assistant_message': 'Done.', 'stop_hook_active': True})
@@ -116,20 +118,27 @@ class StopGateTest(unittest.TestCase):
 
     # --- strict order: status line, then dibs block / [complete], then the claim check ---
 
-    def test_missing_status_asks_only_for_it_and_runs_nothing_else(self):
+    def test_missing_status_gives_one_block_listing_every_problem_and_asking_for_the_full_reply(self):
         msg = f'Done.\n\n```dibs\nclaim 5\n```\n{'[complete 5 | sha=abc1234 | notes]'}'
-        out = json.loads(self.run_hook(self.HELD, extra={'last_assistant_message': msg}).stdout)
+        proc = self.run_hook(self.HELD, extra={'last_assistant_message': msg})
+        self.assertEqual(proc.stdout.count('"decision"'), 1, proc.stdout)
+        out = json.loads(proc.stdout)
         self.assertEqual(out['decision'], 'block')
         self.assertIn('Rule 1226', out['reason'])
+        self.assertIn('task 7', out['reason'])
         self.assertIn('[complete', out['reason'])
         self.assertIn('dibs', out['reason'])
-        self.assertEqual(self.dbs()['log'], [])
-        self.assertEqual(self.dbs()['claims'], {})
+        self.assertIn('complete reply', out['reason'])
+        self.assertIn('## Status', out['reason'])
+        self.assertNotIn('only the missing status line', out['reason'])
 
-    def test_missing_status_blocks_before_the_claim_check_even_with_a_claim_held(self):
-        out = json.loads(self.run_hook(self.HELD, extra={'last_assistant_message': 'Done.'}).stdout)
+    def test_missing_status_blocks_together_with_a_claim_held(self):
+        proc = self.run_hook(self.HELD, extra={'last_assistant_message': 'Done.'})
+        self.assertEqual(proc.stdout.count('"decision"'), 1, proc.stdout)
+        out = json.loads(proc.stdout)
         self.assertIn('Rule 1226', out['reason'])
-        self.assertNotIn('task 7', out['reason'])
+        self.assertIn('task 7', out['reason'])
+        self.assertIn('complete reply', out['reason'])
 
     def test_with_status_present_the_dibs_block_is_applied_first(self):
         msg = f'Done.\n```dibs\nclaim 5\nnote 5: x\n```\n{SAFE}'
@@ -561,6 +570,197 @@ class PlainQuestionTest(unittest.TestCase):
         proc = self.run_hook('echo "[]"', env={'DIBS_LESSON_PROMPT': 'off'},
                              extra={'last_assistant_message': ANDRES, 'transcript_path': '/nonexistent/x.jsonl'})
         self.assertEqual(proc.stdout.strip(), '')
+
+
+OK_FULL = f'## Result\nDone.\n\n## Status\n{SAFE}'
+BAD_HEADING = f'## Result\nDone.\n\n## Summary\nExtra.\n\n## Status\n{SAFE}'
+HELD7 = 'echo \'[{"issueId":7}]\''
+
+
+class CombinedFormatTest(unittest.TestCase):
+    """Structure check (STOP_GATE_FORMAT block|log|off) and the combined one-pass block with the full-reply instruction.
+
+    Intent: every problem the gate finds is listed in ONE block, and the retry asks for the complete reply in the
+    section format, never only the missing piece. Log (the default) never blocks on structure alone; off ignores it.
+    """
+
+    setUp = StopGateTest.setUp
+    run_hook = StopGateTest.run_hook
+    dibs_claims_stub = StopGateTest.dibs_claims_stub
+
+    def stop(self, msg, claims='echo "[]"', mode='block', entries=None, env=None, **extra):
+        path = Path(self.tmp.name) / 'transcript.jsonl'
+        path.write_text(''.join(json.dumps(e, separators=(',', ':')) + '\n' for e in (entries or [prompt()])))
+        proc = self.run_hook(claims, env={'STOP_GATE_FORMAT': mode, 'DIBS_LESSON_PROMPT': 'off', **(env or {})},
+                             extra={'last_assistant_message': msg, 'transcript_path': str(path), **extra})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertLessEqual(proc.stdout.count('"decision"'), 1, proc.stdout)
+        return json.loads(proc.stdout) if proc.stdout.strip() else {}
+
+    def assert_full_reply_instruction(self, reason):
+        for word in ('complete reply', '## Status'):
+            self.assertIn(word, reason)
+        self.assertNotIn('only the missing status line', reason)
+
+    def assert_claim_line_conditional(self, reason):
+        line = next(l for l in reason.splitlines() if 'task 7' in l)
+        self.assertIn('Safe to archive', line)
+        self.assertIn('All planned work is done', line)
+        self.assertNotIn('repeating any dibs block', reason)
+        self.assertIn('verbatim', reason)
+
+    def bypass_log(self):
+        path = Path(self.tmp.name) / 'state' / 'format-bypass.jsonl'
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    # --- modes ---
+
+    def test_block_mode_blocks_a_structure_problem_with_the_full_reply_instruction(self):
+        out = self.stop(BAD_HEADING)
+        self.assertEqual(out['decision'], 'block')
+        self.assertIn('unknown heading', out['reason'].lower())
+        self.assert_full_reply_instruction(out['reason'])
+
+    def test_block_mode_allows_the_full_and_light_forms(self):
+        full = f'## Result\nDone.\n\n## Unverified\nNot run live.\n\n## Links\n[a](/x)\n\n## Status\n{SAFE}'
+        for msg in (OK_FULL, full):
+            self.assertEqual(self.stop(msg), {})
+
+    def test_log_mode_never_blocks_on_structure_alone(self):
+        for msg in (BAD_HEADING, f'Done, no sections.\n{SAFE}', f'## Status\n{SAFE}\n\n## Links\n[a](/x)'):
+            self.assertEqual(self.stop(msg, mode='log'), {}, msg)
+
+    def test_default_mode_is_log(self):
+        self.assertEqual(self.stop(BAD_HEADING, mode=''), {})
+
+    def test_off_mode_ignores_structure(self):
+        self.assertEqual(self.stop(BAD_HEADING, mode='off'), {})
+
+    def test_gate_off_skips_everything_even_in_block_mode(self):
+        self.assertEqual(self.stop(BAD_HEADING, claims=HELD7, env={'DIBS_STOP_GATE': 'off'}), {})
+
+    def test_untracked_session_is_never_blocked_on_structure(self):
+        self.assertEqual(self.stop(BAD_HEADING, env={'SESSIONEER_SELF': ''}), {})
+
+    def test_stop_hook_active_limits_to_one_retry(self):
+        self.assertEqual(self.stop(BAD_HEADING, stop_hook_active=True), {})
+
+    def test_decisions_section_blocks_without_a_question_and_allows_with_one(self):
+        for mode in ('block', 'log'):
+            for status in (ANDRES, SAME, SAFE):
+                with self.subTest(mode=mode, status=status):
+                    msg = f'## Result\nDone.\n\n## Decisions for Andres\nPick A.\n\n## Status\n{status}'
+                    out = self.stop(msg, mode=mode)
+                    self.assertEqual(out.get('decision'), 'block')
+                    self.assertIn('AskUserQuestion', out['reason'])
+                    self.assertEqual(self.stop(msg, mode=mode, entries=[prompt(), *ASKED]), {})
+
+    # --- one block for several problems ---
+
+    def test_missing_status_and_held_claims_give_exactly_one_block_listing_both(self):
+        for mode in ('log', 'block'):
+            with self.subTest(mode=mode):
+                out = self.stop('## Result\nDone.', claims=HELD7, mode=mode)
+                self.assertEqual(out['decision'], 'block')
+                self.assertIn('1226', out['reason'])
+                self.assertIn('task 7', out['reason'])
+                self.assert_full_reply_instruction(out['reason'])
+                self.assert_claim_line_conditional(out['reason'])
+
+    def test_missing_status_asks_for_the_dibs_block_and_complete_lines_in_the_full_reply(self):
+        msg = f'Done.\n```dibs\nclaim 5\n```\n[complete 5 | sha=abc1234 | notes]'
+        out = self.stop(msg)
+        self.assertEqual(out['decision'], 'block')
+        for word in ('[complete', 'dibs'):
+            self.assertIn(word, out['reason'])
+        self.assert_full_reply_instruction(out['reason'])
+
+    def test_structure_and_held_claims_give_one_block(self):
+        out = self.stop(BAD_HEADING, claims=HELD7)
+        self.assertEqual(out['decision'], 'block')
+        self.assertIn('unknown heading', out['reason'].lower())
+        self.assertIn('task 7', out['reason'])
+        self.assertIn('[complete', out['reason'])
+        self.assert_full_reply_instruction(out['reason'])
+
+    def test_log_mode_with_held_claims_blocks_only_for_the_claim(self):
+        out = self.stop(BAD_HEADING, claims=HELD7, mode='log')
+        self.assertEqual(out['decision'], 'block')
+        self.assertIn('task 7', out['reason'])
+        self.assertNotIn('unknown heading', out['reason'].lower())
+
+    def test_structure_plain_question_and_launch_offer_give_one_block(self):
+        msg = f'## Result\nDone.\n\n## Summary\nShould I go on?\n\n## Status\n{OTHER}'
+        out = self.stop(msg)
+        self.assertEqual(out['decision'], 'block')
+        for word in ('unknown heading', 'Rule 930', 'sessioneer --rotate'):
+            self.assertIn(word, out['reason'] if word != 'unknown heading' else out['reason'].lower())
+        self.assert_full_reply_instruction(out['reason'])
+
+    def test_structure_held_claim_and_idle_spawn_give_one_block(self):
+        reply = Path(self.tmp.name) / 'spawned.json'
+        reply.write_text(json.dumps({'ok': True, 'sessions': [{'name': 'kid', 'status': 'idle'}]}))
+        out = self.stop(BAD_HEADING, claims=HELD7, env={'SESSIONEER_SPAWNED_CMD': f'cat {reply}'})
+        self.assertEqual(out['decision'], 'block')
+        for word in ('task 7', 'kid', '--reap'):
+            self.assertIn(word, out['reason'])
+        self.assertIn('unknown heading', out['reason'].lower())
+
+    def test_structure_and_lesson_check_give_one_block(self):
+        out = self.stop(BAD_HEADING, entries=[prompt(), use('Edit')], env={'DIBS_LESSON_PROMPT': ''})
+        self.assertEqual(out['decision'], 'block')
+        self.assertIn('unknown heading', out['reason'].lower())
+        self.assertIn('Lesson check', out['reason'])
+        self.assert_full_reply_instruction(out['reason'])
+
+    def test_structure_and_dibs_block_refusal_give_one_block(self):
+        msg = f'## Result\nDone.\n\n## Summary\nx\n\n## Status\n{SAFE}\n\n```dibs\nnote 5: not mine\n```'
+        out = self.stop(msg)
+        self.assertEqual(out['decision'], 'block')
+        self.assertIn('not claimed by this session', out['reason'])
+        self.assertIn('unknown heading', out['reason'].lower())
+
+    # --- peer turns: the last user prompt in the transcript starts with "[sessioneer peer:" ---
+
+    PEER = {'type': 'user', 'message': {'content': '[sessioneer peer: worker-3] status please'}}
+
+    def test_peer_turn_needs_only_the_light_form(self):
+        self.assertEqual(self.stop(OK_FULL, entries=[self.PEER]), {})
+
+    # --- bypass ---
+
+    def test_accepted_bypass_is_allowed_and_logged(self):
+        msg = f'Format: plain (one line answer)\nYes.\n{SAFE}'
+        for mode in ('block', 'log'):
+            self.assertEqual(self.stop(msg, mode=mode), {})
+        lines = self.bypass_log()
+        self.assertEqual(len(lines), 2)
+        for entry in lines:
+            self.assertEqual(set(entry), {'time', 'session', 'lines', 'reason', 'accepted'})
+            self.assertEqual((entry['session'], entry['reason'], entry['accepted']), ('sess-1', 'one line answer', True))
+            self.assertEqual(entry['lines'], 3)
+
+    def test_refused_bypass_blocks_in_block_mode_and_is_logged(self):
+        long = 'Format: plain (big)\n' + '\n'.join(f'line {i}' for i in range(12)) + f'\n{SAFE}'
+        out = self.stop(long)
+        self.assertEqual(out['decision'], 'block')
+        self.assert_full_reply_instruction(out['reason'])
+        self.assertEqual([e['accepted'] for e in self.bypass_log()], [False])
+
+    def test_refused_bypass_with_a_decision_is_logged_and_does_not_block_in_log_mode(self):
+        msg = f'Format: plain (tiny)\n## Decisions for Andres\nPick A.\n{SAFE}'
+        self.assertEqual(self.stop(msg, mode='log', entries=[prompt(), *ASKED]), {})
+        self.assertEqual([e['accepted'] for e in self.bypass_log()], [False])
+
+    def test_replies_without_a_bypass_write_no_log(self):
+        self.stop(OK_FULL)
+        self.stop(BAD_HEADING, mode='log')
+        self.assertEqual(self.bypass_log(), [])
+        self.assertFalse((Path(self.tmp.name) / 'state' / 'format-bypass.jsonl').exists())
+
+    def test_the_log_goes_to_the_state_dir_variable_and_never_the_real_home(self):
+        self.stop(f'Format: plain (x)\nYes.\n{SAFE}')
+        self.assertTrue((Path(self.tmp.name) / 'state' / 'format-bypass.jsonl').exists())
 
 
 if __name__ == '__main__':

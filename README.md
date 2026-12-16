@@ -645,13 +645,43 @@ All projects:
   recovery never claims or runs work. A background refresh caches the list for 60 seconds in the
   hook state directory, so a first or stale result appears on a later session start. An unavailable
   service reports `dropped list unavailable`. Tests use a stub Dibs CLI and disposable Git repos.
-- **Stop gate** (`hooks/stop-gate.sh`, Stop): checks the last three non-empty lines
-  for a status line before applying Dibs blocks and completion lines. Continue and Waiting
-  statuses keep the claim and renew its lease. Archive and all-done statuses require a
+- **Stop gate** (`hooks/stop-gate.sh`, Stop): first runs the Dibs block step (`dibs-block.py stop`),
+  then collects every problem into one block. The reason asks the agent to fix them in one pass:
+  re-send the complete reply in the section format, ending with `## Status`, and repeat any `dibs`
+  block or `[complete ...]` line verbatim. The checks are:
+  - a valid status line (rule 1226);
+  - the section format, when `STOP_GATE_FORMAT=block` (below);
+  - a refused `dibs` block line;
+  - a plain-text question or `## Decisions for Andres` without `AskUserQuestion` in the turn (rule 930);
+  - a `Continue in a different session:` status without a launch offer (below);
+  - open claims, for any status, and idle sessions it spawned that are not archived, for completion
+    statuses only;
+  - the lesson check (below).
+
+  Continue and Waiting statuses keep the claim and renew its lease. Archive and all-done statuses require a
   completion or release; continuing in another session requires a handoff and release.
-  A repeated stop allows with a warning to avoid loops. `DIBS_STOP_GATE=off` skips the gate
-  after applying bookkeeping; Dibs outages allow with a warning. A recently registered,
-  user-owned entry in `dibs-stop-gate-skip` skips one-off sessions entirely.
+  A repeated stop (`stop_hook_active`) is not blocked by the reply, question, offer, claim or lesson
+  checks; it gets a warning instead. Dibs outages warn and allow. `DIBS_STOP_GATE=off` skips all checks
+  but still applies the Dibs block step. A recently registered, user-owned entry in
+  `dibs-stop-gate-skip` skips one-off sessions entirely.
+
+  **Section format:** `hooks/stop-structure.py` checks the reply of a Sessioneer-tracked session
+  (`SESSIONEER_SELF` set) against rule 1226. The reply opens with `## Result`. The optional headings
+  `## Unverified`, `## Blocked by`, `## Decisions for Andres`, `## Waiting on` and `## Links` must be
+  non-empty, unique and in that order. `## Status` comes last and holds exactly one status phrase.
+  `## Decisions for Andres` needs an `AskUserQuestion` call in the turn. `STOP_GATE_FORMAT` sets the mode:
+  `log` (default) writes each would-be block to `format-notes.jsonl` and blocks nothing, `block` blocks
+  with the problems, and `off` skips the check.
+
+  **Bypass:** a reply whose first line is `Format: plain (<reason>)` skips the sections when it has at
+  most 8 non-empty lines, no decision or blocker section, no question, and a final status phrase other
+  than `Waiting on Andres:`. Accepted and refused bypasses are logged to `format-bypass.jsonl`.
+
+  **Style notes:** the helper notes, without blocking, a bare file path, session id or Dibs id, an
+  exclamation mark, and filler words (`please`, `just`, `simply`, `quickly`, `easy`, `let's`). Notes go to
+  `format-notes.jsonl`. `STOP_GATE_STATE_DIR` (default `~/.local/state/stop-gate`) holds both logs.
+  `stop-gate-launch.py --peer` detects peer turns (the last user prompt starts with `[sessioneer peer:`);
+  the gate passes that flag to the helper.
 
   **Launch offer:** `Continue in a different session:` blocks once unless the current turn called
   `AskUserQuestion` or the session already launched one (a successful `sessioneer --rotate` or
@@ -659,7 +689,7 @@ All projects:
   the agent to offer the launch (recommended: launch now) and to run `sessioneer --rotate` on yes.
   `hooks/stop-gate-launch.py` reads the transcript; a task notification does not start a new turn. An
   unreadable transcript allows, a repeated stop (`stop_hook_active`) is not blocked again, and
-  `DIBS_STOP_GATE=off` skips the check. It joins the claim and lesson messages and still applies when
+  `DIBS_STOP_GATE=off` skips the check. It is one check in the combined block and still applies when
   Dibs is unreachable. Only Claude Code has this gate: Codex's `Stop` hook only reports status to
   Sessioneer, and agy and opencode run no stop gate, so they follow rule 930's text.
 
@@ -669,15 +699,16 @@ All projects:
   block tells the agent to ask with the decision brief and then repeat its status line (rule 930).
 
   **Lesson check:** the first completion status of a session (archive, all done, or continue in a
-  different session) blocks once and asks whether an error, correction, blocked action or better way
+  different session) asks once whether an error, correction, blocked action or better way
   occurred. The agent searches Dibs for a duplicate, then adds a recurrence comment or files a record
   labelled `lesson` and `draft` (fields in the Dibs guide on lesson records), which is never injected.
   It asks only when the transcript shows work (a file edit, a Dibs claim or completion tool call, or a
-  failed tool call), and joins the claim message when the gate already blocks. A marker per session in
-  `$XDG_RUNTIME_DIR/dibs-stop-gate/` (`STOP_GATE_STATE_DIR`) prevents a second question; if it cannot
+  failed tool call), and is added to the combined block when the gate already blocks. A marker per session in
+  `$XDG_RUNTIME_DIR/dibs-stop-gate/` (or in `STOP_GATE_STATE_DIR` when set) prevents a second question; if it cannot
   be written, or Dibs is unreachable, nothing is asked. `DIBS_LESSON_PROMPT=off` disables it. A session
   that edits only through shell commands or claims only through a `dibs` block, with no failed call, is
-  not asked. The injected question is about 0.8 KB (825 characters). Test: `tests/test_stop_gate_hook.py`.
+  not asked. The injected question is about 0.8 KB (825 characters). Tests: `tests/test_stop_gate_hook.py`,
+  `tests/test_stop_structure.py`.
 - **Session tags** (`hooks/session-tags.py`, SessionStart on startup/resume and UserPromptSubmit):
   carries out rule 2302 for a session Sessioneer tracks (`$SESSIONEER_SELF`, else the conversation id).
   SessionStart only starts a detached worker and returns at once, because during a headless launch the
