@@ -1,8 +1,10 @@
 # Global Developer Context — Andres
 
-**Status line [rule 1226].** End every FINAL reply with exactly one of: "Safe to archive this session." /
-"Continue in this session: <what and why>." / "Continue in a different session: <which and why>." /
-"Waiting on Andres: <input needed>." / "Waiting on other work: <what and when>." / "All planned work is done."
+**Final reply [rule 1226].** In tracked sessions every FINAL reply is markdown: `## Result` first, `## Status` last
+(optional, only when non-empty: `## Unverified`, `## Blocked by`, `## Decisions for Andres`, `## Waiting on`, `## Links`).
+`## Status` is exactly one of: "Safe to archive this session." / "Continue in this session: <what and why>." /
+"Continue in a different session: <which and why>." / "Waiting on Andres: <input needed>." /
+"Waiting on other work: <what and when>." / "All planned work is done." Untracked sessions end with that single line.
 
 These rules apply to every agent session on this machine, regardless of project or agent. They are
 Dibs `rule` records exported to `ai/rules.md` (public) and `~/.dotfiles-private/ai/rules.private.md`
@@ -96,7 +98,7 @@ Google developer documentation style guide.
 - [926] Delegate >10k-token output and mechanical bulk >15 records; this is the standing subagent request. State agent/model/effort/reason and use ranked routing. Full-history forks inherit and cannot accept overrides; frontier needs Andres.
 - [930] Ask everything Andres must weigh in on with a short Decide/Context/Why/Risk brief and `Next:` per option (low-risk ones are decided by default and logged), and every proposal to continue in a new session outside the authorized quota-continuation exception (offering to launch it), through an available permitted question tool, with one explanation and recommended option first; never as plain text. If no tool exists, put numbered questions at the end.
 - [1077] Finish requested work; ask at the end before optional scope: do it anyway, file in Dibs, skip, or type something else.
-- **Status line [1226].** End every FINAL reply with exactly one of: "Safe to archive this session." / "Continue in this session: <what and why>." / "Continue in a different session: <which and why>." / "Waiting on Andres: <input needed>." / "Waiting on other work: <what and when>." / "All planned work is done."
+- **Final reply [1226].** In tracked sessions a FINAL reply is markdown: `## Result` first, `## Status` last; optional, only when non-empty and in order: `## Unverified`, `## Blocked by`, `## Decisions for Andres` (no question tool only), `## Waiting on`, `## Links`. Short replies: Result + Status. `## Status` is exactly one of: "Safe to archive this session." / "Continue in this session: <what and why>." / "Continue in a different session: <which and why>." / "Waiting on Andres: <input needed>." / "Waiting on other work: <what and when>." / "All planned work is done." Bypass: first line `Format: plain (<reason>)`, at most 8 lines, no decision or blocker. If the Stop hook blocks, re-send the complete reply ending with `## Status`. Untracked sessions end with the single status line.
 - [1344] Use local Dibs IDs and canonical conversation IDs for claims and commands. Link every session reference to its verified Sessioneer URL; for Dibs items prefer a popup, then a verified PWA item link, otherwise a descriptive title. Claim identity is <agent>:<session name>:<conversation id>.
 - [1468] Record a persona profile before substantial coding; use separate contexts where required and keep recoverable role evidence.
 - [1853] Keep plans, drafts, reviews, handoffs and notes in Dibs (a comment on the related task, not a new task), never as files; write a file only when Andres asks for one, and delete scratch files in the same step.
