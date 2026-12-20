@@ -209,7 +209,7 @@ Do:
 2. Start each job with `env -i HOME=/home/andres PATH=/home/andres/.local/bin:/usr/local/bin:/usr/bin`, use absolute paths and log output.
 3. Report the `atq` job id/time in the reply and task. Use the skill’s short-wait alternatives when appropriate.
 
-## 1226@13 Rule: Structure every final reply and end it with a session status
+## 1226@15 Rule: Structure every final reply and end it with a session status
 When: Ending any FINAL (hand-back) reply, including workers.
 Do:
 1. In Sessioneer-tracked sessions the reply is markdown with a closed set of `##` headings: `## Result` first and `## Status` last. Only when non-empty, in this order: `## Unverified`, `## Blocked by`, `## Decisions for Andres` (only when no question tool exists; decisions normally go through the question tool), `## Waiting on` (one item per line), `## Links` (file links per rule 2849, session and Dibs links per rule 1344). Short replies use the light form: `## Result` + `## Status` only.
