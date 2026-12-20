@@ -111,7 +111,7 @@ Temperature is left at each tool's default.
 
 **frontier**: the hardest problems only (races, security-critical design, a stuck advanced attempt).
 1. codex `gpt-6-astra`, max
-2. claude `claude-fable-5-1`, max
+2. claude `claude-fable-5-2`, max
 3. claude `claude-opus-5-5`, max
 
 - **Personas**: the tier and effort for each persona (orchestrator balanced; designer and
