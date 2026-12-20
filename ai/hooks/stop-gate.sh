@@ -3,7 +3,7 @@
 # phrases), once per turn (stop_hook_active), failing open when the message is absent.
 # Every problem found (status, plain question, launch offer, structure, dibs block, claims, idle sessions, lesson)
 # is collected and emitted as ONE block asking for the complete reply again; dibs-block.py stop runs before the claims check.
-# Structure (stop-structure.py, tracked sessions only): STOP_GATE_FORMAT=block|log|off, default log; accepted or refused
+# Structure (stop-structure.py, tracked sessions only): STOP_GATE_FORMAT=block|log|off, default block; accepted or refused
 # "Format: plain" replies are appended to format-bypass.jsonl and style notes to format-notes.jsonl in STOP_GATE_STATE_DIR
 # (default ~/.local/state/stop-gate). Tracked = SESSIONEER_SELF set; peer = last user prompt starts "[sessioneer peer:".
 # A repeated stop allows with a warning. DIBS_STOP_GATE=off skips the gate; Dibs outages warn and allow.
@@ -58,7 +58,7 @@ log_line() { # file, jq args...
 
 # Section format of a tracked session's reply; a bypass or note is logged, a problem blocks only in mode block.
 if [ "$checking" = true ] && [ -n "$session" ] && [ -n "${SESSIONEER_SELF:-}" ]; then
-  mode=${STOP_GATE_FORMAT:-log}
+  mode=${STOP_GATE_FORMAT:-block}
   case "$mode" in block|log|off) ;; *) mode=log ;; esac
   asked=true; peer=false
   if [ -f "$transcript" ]; then

@@ -650,10 +650,10 @@ All projects:
   re-send the complete reply in the section format, ending with `## Status`, and repeat any `dibs`
   block or `[complete ...]` line verbatim. The checks are:
   - a valid status line (rule 1226);
-  - the section format, when `STOP_GATE_FORMAT=block` (below);
+  - the section format, when `STOP_GATE_FORMAT=block` (below, default);
   - a refused `dibs` block line;
   - a plain-text question or `## Decisions for Andres` without `AskUserQuestion` in the turn (rule 930);
-  - a `Continue in a different session:` status without a launch offer (below);
+  - a `Continue in a different session:` status without a launch offer (below, default);
   - open claims, for any status, and idle sessions it spawned that are not archived, for completion
     statuses only;
   - the lesson check (below).
@@ -670,8 +670,8 @@ All projects:
   `## Unverified`, `## Blocked by`, `## Decisions for Andres`, `## Waiting on` and `## Links` must be
   non-empty, unique and in that order. `## Status` comes last and holds exactly one status phrase.
   `## Decisions for Andres` needs an `AskUserQuestion` call in the turn. `STOP_GATE_FORMAT` sets the mode:
-  `log` (default) writes each would-be block to `format-notes.jsonl` and blocks nothing, `block` blocks
-  with the problems, and `off` skips the check.
+  `block` (default) blocks the reply with the problems, `log` writes each would-be block to
+  `format-notes.jsonl` and blocks nothing, and `off` skips the check.
 
   **Bypass:** a reply whose first line is `Format: plain (<reason>)` skips the sections when it has at
   most 8 non-empty lines, no decision or blocker section, no question, and a final status phrase other

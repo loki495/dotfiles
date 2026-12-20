@@ -41,7 +41,7 @@ class StopGateTest(unittest.TestCase):
         # never the real Dibs: the dibs-block stop step run by the gate talks to this stub
         self.safe_env = {'DIBS_CLI': f'{sys.executable} {t / "dibs-stub.py"} {self.db}', 'DIBS_BLOCK_STATE_DIR': str(t / 'bstate'),
                          'DIBS_ATLAS_HINTS': str(t / 'hints.jsonl'), 'DIBS_ATLAS_SYNC': 'off', 'DIBS_AGENT_PID': str(os.getpid()),
-                         'SESSIONEER_SELF': 'tester', 'SESSIONEER_SPAWNED_CMD': 'echo {"ok":false}'}
+                         'SESSIONEER_SELF': 'tester', 'STOP_GATE_FORMAT': 'log', 'SESSIONEER_SPAWNED_CMD': 'echo {"ok":false}'}
 
     def dbs(self):
         return json.loads(self.db.read_text())
@@ -581,7 +581,7 @@ class CombinedFormatTest(unittest.TestCase):
     """Structure check (STOP_GATE_FORMAT block|log|off) and the combined one-pass block with the full-reply instruction.
 
     Intent: every problem the gate finds is listed in ONE block, and the retry asks for the complete reply in the
-    section format, never only the missing piece. Log (the default) never blocks on structure alone; off ignores it.
+    section format, never only the missing piece. Block is the default; log never blocks on structure alone; off ignores it.
     """
 
     setUp = StopGateTest.setUp
@@ -630,8 +630,8 @@ class CombinedFormatTest(unittest.TestCase):
         for msg in (BAD_HEADING, f'Done, no sections.\n{SAFE}', f'## Status\n{SAFE}\n\n## Links\n[a](/x)'):
             self.assertEqual(self.stop(msg, mode='log'), {}, msg)
 
-    def test_default_mode_is_log(self):
-        self.assertEqual(self.stop(BAD_HEADING, mode=''), {})
+    def test_default_mode_is_block(self):
+        self.assertEqual(self.stop(BAD_HEADING, mode='').get('decision'), 'block')
 
     def test_off_mode_ignores_structure(self):
         self.assertEqual(self.stop(BAD_HEADING, mode='off'), {})
