@@ -8,19 +8,20 @@ Do:
 2. Emit `[work <id, new or none> | <description> | <type>]` before related work; `none` allows small edits until the next prompt. Without hooks, claim through MCP/CLI.
 3. Never edit alongside another live claim; maintain checkpoints/heartbeat. Read-only work and research need no task; save only a durable result (lesson, research or decision) if it matters long term.
 
-## 728@8 Rule: Follow the session-flow state table before continuing or leaving a session
+## 728@9 Rule: Follow the session-flow state table before continuing or leaving a session
 When: Working, continuing, leaving or nearing quota.
 Do:
 1. At each step boundary read skill `session-flow` (state table, `thresholds.conf`) and decide GO, WARM TIGHT, CHECKPOINT, PARK, ROTATE, WAIT or DONE. Read `orchestrator-worker/work-tracking.md` and `session-handoff` for records and handoffs; checkpoint throughout and check `sessioneer --usage` before long work and periodically. At the park quota limit, start no new steps; finish or park safely.
-2. Continue-in-this-session/Waiting may retain claims. Before Archive/All-done/transfer, complete or hand off then release, and check that the plan has no open unowned step (DONE with open steps is a launch offer, not archive); the stop gate blocks a final status that still holds claims.
+2. Plans, not sessions, are the unit of work. Continue/Waiting may retain claims. A session may be archived once every step it worked on is closed, claimed, or recorded as an open plan step. It must never be archived while it holds work that no plan step or claim owns. Before Archive/All-done/transfer, complete or hand off, then release; the stop gate blocks a final status that still holds claims.
 3. Give Andres the handoff id; report unclaimed work and safely archived replacements.
 
-## 729@6 Rule: Keep Dibs current, lean and readable
+## 729@7 Rule: Keep Dibs current, lean and readable
 When: Writing records or finishing/blocking a step.
 Do:
 1. Read `orchestrator-worker/work-tracking.md`; update canonical plans immediately, state in fields/links/labels, transient state in temporary handoffs.
 2. Search before filing; maintain one checkpoint per claim and closing evidence, without status-only records or raw logs.
 3. Use readable prose, spacing and separated paragraphs/lists; preserve identifiers. Jobs deduplicate findings, update standing records and close violations.
+4. The handoff comment on a project's newest plan keeps `Handoff:` as its first line. Its second line starts `NEXT:` and names who acts next (Andres, a session name, or a date and time) and on what, for example `NEXT: Andres | approve push of plan 123 step 4`. Update it whenever the next actor changes.
 
 ## 730@5 Rule: Finish code, tests, docs and records together
 When: Committing, merging, releasing or reporting completion.
@@ -209,7 +210,7 @@ Do:
 2. Start each job with `env -i HOME=/home/andres PATH=/home/andres/.local/bin:/usr/local/bin:/usr/bin`, use absolute paths and log output.
 3. Report the `atq` job id/time in the reply and task. Use the skill’s short-wait alternatives when appropriate.
 
-## 1226@15 Rule: Structure every final reply and end it with a session status
+## 1226@16 Rule: Structure every final reply and end it with a session status
 When: Ending any FINAL (hand-back) reply, including workers.
 Do:
 1. In Sessioneer-tracked sessions the reply is markdown with a closed set of `##` headings: `## Result` first and `## Status` last. Only when non-empty, in this order: `## Unverified`, `## Blocked by`, `## Decisions for Andres` (only when no question tool exists; decisions normally go through the question tool), `## Waiting on` (one item per line), `## Links` (file links per rule 2849, session and Dibs links per rule 1344). Short replies use the light form: `## Result` + `## Status` only.
@@ -217,7 +218,7 @@ Do:
 3. Bypass: a first line `Format: plain (<reason>)` is allowed only for at most 8 non-empty lines and no decision, blocker or question; the status phrase still ends the reply, and each bypass is logged.
 4. Not checked: mid-turn messages, subagent reports and untracked sessions (these keep the old single status line as the last line). A peer-message turn uses the light form. A trailing dibs fence and `[complete ...]`/`[work ...]` lines may follow Status.
 5. Enforcement: the Stop hook checks structure (logs first, then blocks); style problems are only logged. When it blocks, re-send the COMPLETE reply in the same format, plus what the hook asks for, ending with `## Status`.
-6. Before a `Continue in a different session` status, follow the ROTATE steps in skill `session-flow`: ask with the question tool unless quota continuation is already authorized under rule 930, file the handoff, release every claim and launch a capability-matched receiver; let Sessioneer archive the source once idle and claim-free. `Safe to archive` and `All planned work is done` mean no step of the plan is open and unowned, not only that this session's step is finished: read the plan's children first; if one is open with no live claim, use `Continue in a different session: plan <id> steps <ids>` and launch or offer the receiver per the DONE row of `session-flow`. Before either status, archive the sessions you spawned. Never leave it holding claims.
+6. Before a `Continue in a different session` status, follow the ROTATE steps in skill `session-flow`: ask with the question tool unless quota continuation is already authorized under rule 930, file the handoff, release every claim and launch a capability-matched receiver; let Sessioneer archive the source once idle and claim-free. `Safe to archive` and `All planned work is done` mean every step this session worked on is closed, claimed, or recorded as an open plan step (rule 728 item 2); an open, unclaimed plan step counts as owned, so no receiver launch is required. Never end while holding work that no plan step or claim owns. Before either status, archive the sessions you spawned. Never leave it holding claims.
 
 ## 1229@4 Rule: Batch independent Dibs operations and check completeness
 When: Reading or mutating several independent Dibs records.

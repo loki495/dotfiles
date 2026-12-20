@@ -41,7 +41,7 @@ themselves. Do not wait for an exhausted session to write its first useful check
 | WAIT | Waiting on Andres or another session (`--intent wait`), or the session is blocked | Status line only; the claim may stay. When the wait is on other sessions, run `sessioneer --waiting-on NAMES` (tracked session names, never conversation ids) (comma separated session names) so the dashboard shows it; `sessioneer --waiting-on none` when you resume. |
 | WAIT on a session | The wait is on another session (a worker, receiver or peer) | Never wait silently. (1) Send it a `--send` asking it to message you when it finishes, parks or blocks. (2) Pick your own recheck time from when the other session is expected to finish (its own estimate, its task size, or the quota reset time), and schedule it with `schedule_wake` (`schedule_reset` when the wait is on a quota reset). The recheck runs `sessioneer --list`/`--show` on it and answers a blocked prompt only by relaying it to Andres. Each recheck that finds the wait still open schedules the next one. Do not use `CronCreate`: it dies with the process. (3) A peer `--wake` cannot target your own session. Waiting on a blocked or dead session counts as stuck: tell Andres. |
 | DONE | The plan or request is finished (`--intent done`): no step of its plan is open and unowned | Closer checks, clear spawned sessions, then "Safe to archive" or "All planned work is done". |
-| DONE_PLAN_OPEN | This session's step or scope is finished but its plan still has an open step with no live claim | Not DONE. Follow "Done with open plan steps" below; the status is "Continue in a different session". |
+| DONE_PLAN_OPEN | This session's step or scope is finished but its plan still has an open step with no live claim | Still DONE: an open, unclaimed plan step counts as owned. Follow "Done with open plan steps" below; no receiver launch is required. |
 | UNKNOWN | No facts could be read | Measure by hand (Inputs) and decide from those. |
 
 Output of a decision: state, why, trigger, the receiver's agent and profile, the reset time, the
@@ -265,19 +265,21 @@ is idle and claim-free, never with `--force`, never another agent's session.
 ## Done with open plan steps
 
 "All planned work is done" and "Safe to archive" describe the whole plan, not only this session's
-step. Before either, read the plan's children (`todo_show` on the plan). A child counts as covered
-when it is closed, holds a live claim, or is blocked with a named owner. Any other open child is
-leftover work.
+step. Before either, read the plan's children (`todo_show` on the plan). A child counts as owned
+when it is closed, holds a live claim, is blocked with a named owner, or is recorded as an open plan
+step. Plans, not sessions, are the unit of work (rule 728): a session may end once every step it
+worked on is owned. Work that no plan step or claim owns is leftover work.
 
 1. State what done covers on a `Done covers: <this session's step or scope | whole plan <id>>` line
    directly above the status line whenever the work belongs to a plan.
 2. With leftover work and a live manager, the worker's result block names the open steps and the
    worker is not archived until the manager takes them (see `orchestrator-worker`, "Manager role").
-3. With no live manager, or when this session is the manager, ask Andres with the question tool
-   whether to launch a receiver for the leftover steps (rule 930), then follow ROTATE: handoff,
-   release, launch, archive. The status is `Continue in a different session: plan <id> steps <ids>`.
-4. If Andres declines, say which steps stay open and unowned in the status and the closing comment;
-   never report them as done.
+3. Open, unclaimed plan steps need no receiver: name them in the closing comment and keep the plan's
+   `NEXT:` handoff line current (rule 729 item 4). Launch a receiver only when Andres asks (rule 930),
+   then follow ROTATE: handoff, release, launch, archive; the status is
+   `Continue in a different session: plan <id> steps <ids>`.
+4. Release every claim before the final status; the stop gate still blocks a status that holds claims.
+   Work that no plan step or claim owns must be recorded as a plan step first.
 
 ## Clear what you spawned
 
