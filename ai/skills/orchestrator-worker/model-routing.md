@@ -88,12 +88,13 @@ Claude launch (low, medium, high, xhigh, max; fixed at spawn) and a Codex launch
 lists; needs a prompt), other agents take it via their own setting or the prompt.
 Temperature is left at each tool's default.
 
-**mechanical**: read/search, renames, formatting, running lint/tests, bulk edits with a clear spec.
+**mechanical**: read/search, matching (comparing code or output against a spec or a list), renames, formatting, running lint/tests, bulk edits with a clear spec. All mechanical and matching work goes to DeepSeek on opencode first: the free model, then the paid opencode-go one when the free one is out of quota. Tell every worker or session you launch the same.
 1. opencode `opencode/deepseek-v4.1-flash-free` (saves Claude and Codex quota for planning and important work)
-2. codex `gpt-6-luna`, low
-3. claude `claude-haiku-5-5`, low
-4. opencode `opencode-go/claude-haiku-5-5`, low
-5. agy `gemini-3.8-flash-low`
+2. opencode `opencode-go/deepseek-v4.1-flash` (when the free model has no quota)
+3. codex `gpt-6-luna`, low
+4. claude `claude-haiku-5-5`, low
+5. opencode `opencode-go/claude-haiku-5-5`, low
+6. agy `gemini-3.8-flash-low`
 
 **balanced**: the default; implementing a decided plan step, diff review, docs, discussion.
 1. claude `claude-sonnet-5-5`, medium
