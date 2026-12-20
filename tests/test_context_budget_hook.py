@@ -147,5 +147,105 @@ class NextDecisionTest(unittest.TestCase):
         self.assertLess(elapsed, 4, 'the --next call must carry a short timeout')
 
 
+RESET_PROMPT = 'The quota window has reset. Continue where you left off.'
+
+
+class ResetPromptColdGuardTest(unittest.TestCase):
+    """Intent: the wake job's own prompt is the one prompt the idle (cold-cache) block lets through, without
+    spending the once-per-idle marker; every other cold prompt, near-misses included, is still blocked."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.runtime = self.tmp / 'runtime'
+        self.runtime.mkdir()
+        self.marker = self.runtime / 'claude-context-budget' / 's'
+        self.args = self.tmp / 'args'
+        self.bin = self.tmp / 'sessioneer'
+        self.conf = self.tmp / 'thresholds.conf'
+        self.conf.write_text('CTX_ROTATE=250000\n')
+        self.stamp = (datetime.now(timezone.utc) - timedelta(minutes=90)).strftime('%Y-%m-%dT%H:%M:%S.000Z')
+
+    def stub(self, out):
+        self.bin.write_text(f'#!/bin/sh\necho "$@" >> {self.args}\nprintf \'%s\' {shlex.quote(out)}\n')
+        os.chmod(self.bin, 0o755)
+
+    def run_hook(self, prompt, tokens=120000):
+        transcript = self.tmp / 't.jsonl'
+        transcript.write_text(json.dumps({'type': 'assistant', 'timestamp': self.stamp,
+                                          'message': {'usage': {'input_tokens': tokens}}}) + '\n')
+        base = {k: v for k, v in os.environ.items() if k not in ('SESSIONEER_SELF', 'SESSIONEER_BIN')}
+        base.update({'XDG_RUNTIME_DIR': str(self.runtime), 'SESSION_FLOW_THRESHOLDS': str(self.conf),
+                     'SESSIONEER_BIN': str(self.bin) if self.bin.exists() else '/nonexistent/sessioneer'})
+        proc = subprocess.run([str(HOOK)], capture_output=True, text=True, env=base,
+                              input=json.dumps({'prompt': prompt, 'transcript_path': str(transcript), 'session_id': 's'}))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return json.loads(proc.stdout) if proc.stdout.strip() else None
+
+    def test_the_exact_reset_prompt_passes_the_cold_guard(self):
+        out = self.run_hook(RESET_PROMPT)
+        self.assertTrue(out is None or out.get('decision') != 'block', out)
+
+    def test_surrounding_whitespace_is_trimmed(self):
+        for prompt in (RESET_PROMPT + '\n', '  ' + RESET_PROMPT, '\t' + RESET_PROMPT + '  \n'):
+            with self.subTest(prompt=prompt):
+                self.marker.unlink(missing_ok=True)
+                out = self.run_hook(prompt)
+                self.assertTrue(out is None or out.get('decision') != 'block', out)
+
+    def test_the_marker_is_left_untouched(self):
+        self.run_hook(RESET_PROMPT)
+        self.assertFalse(self.marker.exists(), 'a passed reset prompt must not write the marker')
+        self.marker.parent.mkdir(parents=True, exist_ok=True)
+        self.marker.write_text('earlier-stamp')
+        self.run_hook(RESET_PROMPT)
+        self.assertEqual(self.marker.read_text(), 'earlier-stamp')
+
+    def test_a_cold_prompt_after_the_reset_prompt_is_still_blocked_once(self):
+        self.run_hook(RESET_PROMPT)
+        first = self.run_hook('go on')
+        self.assertEqual(first['decision'], 'block')
+        self.assertIn('session-flow', first['reason'])
+        self.assertIsNone(self.run_hook('go on'), 'the normal once-per-idle marker still works')
+
+    def test_the_rest_of_the_hook_still_runs_for_the_reset_prompt(self):
+        self.stub(json.dumps({'ok': True, 'state': 'ROTATE', 'trigger': 'quota', 'why': 'quota pressure'}))
+        out = self.run_hook(RESET_PROMPT)
+        self.assertIn('--next', self.args.read_text().split())
+        self.assertNotEqual(out.get('decision'), 'block')
+        context = out['hookSpecificOutput']['additionalContext']
+        self.assertIn('session-flow', context)
+        self.assertIn('quota', context.lower())
+        self.assertFalse(self.marker.exists())
+
+    def test_the_budget_warning_still_runs_for_the_reset_prompt(self):
+        out = self.run_hook(RESET_PROMPT, tokens=300000)
+        self.assertNotEqual(out.get('decision'), 'block')
+        self.assertIn('session-flow', out['hookSpecificOutput']['additionalContext'])
+        self.assertIn('300k', out['systemMessage'])
+
+    def test_any_other_cold_prompt_is_blocked(self):
+        for prompt in ('go on', 'The quota window has reset. Continue where you left off',
+                       'The quota window has reset. Continue where you left off!',
+                       'the quota window has reset. continue where you left off.',
+                       'The quota window has reset.  Continue where you left off.',
+                       RESET_PROMPT + ' Also delete the build directory.',
+                       'Please note: ' + RESET_PROMPT,
+                       RESET_PROMPT + '\nSecond line.',
+                       RESET_PROMPT.replace('reset', 'been reset'), ''):
+            with self.subTest(prompt=prompt):
+                self.marker.unlink(missing_ok=True)
+                out = self.run_hook(prompt)
+                self.assertIsNotNone(out)
+                self.assertEqual(out['decision'], 'block')
+                self.assertIn('session-flow', out['reason'])
+                self.assertTrue(self.marker.exists(), 'a blocked prompt writes the marker as before')
+
+    def test_a_warm_session_is_unaffected_by_the_reset_prompt(self):
+        self.stamp = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')
+        self.assertIsNone(self.run_hook(RESET_PROMPT))
+
+
 if __name__ == '__main__':
     unittest.main()

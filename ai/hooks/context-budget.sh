@@ -17,6 +17,11 @@ idle_floor=${CLAUDE_CTX_IDLE_FLOOR:-${IDLE_FLOOR:-100000}}
 in=$(cat)
 prompt=$(jq -r '.prompt // ""' <<<"$in")
 [[ $prompt == /* ]] && exit 0
+# The prompt of Sessioneer's automatic reset wake (host-agent/lib/SessionFlow/ResetSchedule.php, WAKE_PROMPT in
+# the sessioneer repo). It resumes work after a quota cutoff, so the cold-cache block below must let it through.
+reset_prompt='The quota window has reset. Continue where you left off.'
+trimmed=${prompt#"${prompt%%[![:space:]]*}"}
+trimmed=${trimmed%"${trimmed##*[![:space:]]}"}
 transcript=$(jq -r '.transcript_path // ""' <<<"$in")
 session=$(jq -r '.session_id // "unknown"' <<<"$in")
 [[ -f $transcript ]] || exit 0
@@ -44,7 +49,7 @@ if [[ ! $ctx =~ ^[0-9]+$ || ! $then_s =~ ^[0-9]+$ ]]; then
 fi
 idle=$(( ($(date +%s) - then_s) / 60 ))
 k=$(( ctx / 1000 ))
-if (( idle >= idle_min && ctx >= idle_floor )) && [[ $(cat "$marker" 2>/dev/null) != "$ts" ]]; then
+if (( idle >= idle_min && ctx >= idle_floor )) && [[ $trimmed != "$reset_prompt" && $(cat "$marker" 2>/dev/null) != "$ts" ]]; then
   printf '%s' "$ts" >"$marker"
   jq -n --arg r "Idle ${idle} min with a ${k}k-token context: the prompt cache has likely expired, so this prompt would rewrite all ${k}k tokens. Not sent. Re-send to continue, or follow skill session-flow (state ROTATE): run /rotate and start a fresh session. Keep the Dibs task current before switching." \
     '{decision: "block", reason: $r}'

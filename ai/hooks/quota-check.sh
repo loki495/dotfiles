@@ -61,5 +61,15 @@ if [[ $trigger != quota ]]; then
     [ .quota.session.pct, .quota.week_all.pct ] | any(type == "number" and . >= $threshold)
   ' <<<"$usage" >/dev/null || exit 0
 fi
-jq -n --arg state "$state" '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: ("Quota flow state " + $state + ". Follow skill session-flow for an automatic quota handoff; do not repeat the launch permission question. Determine the required model tier and effort for the remaining work and choose a receiver capable of both. Checkpoint and record the handoff, then release claims before launching the receiver. If no capable receiver is available, park the work. This advisory does not authorize substantive actions beyond the user’s existing instructions.")}}'
+# A quota-tight session keeps one wake queued for its reset, so a hard cutoff still gets resumed. The wake runs
+# through Sessioneer; a failure is reported in the advisory because nothing else would warn the session.
+note=
+if [[ $trigger == quota && -n ${SESSIONEER_SELF-} ]]; then
+  if ! wake=$(timeout 3 "${SESSIONEER_BIN:-sessioneer}" --auto-wake "$SESSIONEER_SELF" --json 2>&1) || ! jq -e '.ok == true' <<<"$wake" >/dev/null; then
+    reason=$(jq -er '.message | select(type == "string" and length > 0)' <<<"$wake") ||
+      reason="no reply${wake:+ ($(head -n 1 <<<"$wake" | cut -c 1-200))}"
+    note=" Automatic reset wake not scheduled: ${reason}. Schedule one yourself with sessioneer --schedule-reset before stopping."
+  fi
+fi
+jq -n --arg state "$state" --arg note "$note" '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: ("Quota flow state " + $state + ". Follow skill session-flow for an automatic quota handoff; do not repeat the launch permission question. Determine the required model tier and effort for the remaining work and choose a receiver capable of both. Checkpoint and record the handoff, then release claims before launching the receiver. If no capable receiver is available, park the work. This advisory does not authorize substantive actions beyond the user’s existing instructions." + $note)}}'
 exit 0

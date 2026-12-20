@@ -136,6 +136,14 @@ changes, claims the task and re-verifies its state. If the running model is weak
 it stops before substantive work and chooses a capable receiver. It inherits this same quota
 procedure and keeps the checkpoint current so another hop can continue cold.
 
+Automatic early wake: on a quota-triggered `WARM_TIGHT`, `CHECKPOINT`, `ROTATE` or `PARK`,
+`quota-check.sh` runs `sessioneer --auto-wake "$SESSIONEER_SELF"`, which keeps one reset wake queued
+for the session's tightest window (repeats are safe; a turn end with a Status other than "Waiting on
+other work:", a rotation or archiving cancels it). When the hook reports that the wake was not
+scheduled, schedule one with `--schedule-reset` before stopping. The wake's prompt, "The quota
+window has reset. Continue where you left off.", is the one prompt `context-budget.sh` lets past its
+cold-cache block; any other prompt after a long idle is still blocked once.
+
 An already exhausted or unavailable source cannot run a hook or prepare a new handoff. An active
 replacement uses `takeover` to recover the saved checkpoint and complete source conversation;
 never seize a verified live claim or assume the source's tools stopped with its model. These
