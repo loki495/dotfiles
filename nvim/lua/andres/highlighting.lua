@@ -23,6 +23,9 @@ function M.start(buf)
         vim.treesitter.start(buf, lang)
         if not vim.treesitter.highlighter.active[buf] then error("highlighter did not attach: " .. lang) end
         parser:parse(true)
+        if vim.treesitter.query.get(lang, "indents") then
+            vim.bo[buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
+        end
     end)
     if not ok then
         vim.treesitter.stop(buf)

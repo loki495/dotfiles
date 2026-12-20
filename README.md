@@ -163,7 +163,8 @@ types. Update pins together and run the capture tests when upgrading these asset
 Missing or incompatible parsers/queries produce a warning and fall back to regular
 syntax highlighting. Restart Neovim after replacing parsers. Use `:Inspect` to
 check token captures and `:InspectTree` to inspect embedded-language parsing.
-Indentation and textobjects are outside this highlighting setup.
+Indentation uses the `nvim-treesitter` plugin's `indentexpr` (set per buffer when native
+highlighting starts and an `indents` query exists); textobjects are not configured.
 
 ### Post-install
 
