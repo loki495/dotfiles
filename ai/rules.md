@@ -154,7 +154,7 @@ Do:
 2. Cover Delivery, branch model/remotes, test/lint commands and environment, serving/setup, production/deployment and unusual conventions.
 3. Create only on permanent `local` when present; edit existing default-branch copies there. Update affected instructions with changes; trivial edits need no entry.
 
-## 926@5 Rule: Delegate bounded work using verified model tiers
+## 926@6 Rule: Delegate bounded work using verified model tiers
 When: Choosing workers or sessions.
 Do:
 1. Delegate >~10k-token output and mechanical bulk >~15 records; do ≤3 calls inline. This is the standing subagent request.
