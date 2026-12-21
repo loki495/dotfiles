@@ -20,4 +20,3 @@ The hooks (push guard, commit gate, claim overlap, read guard, dibs block, stop 
 tooling) are documented in `~/dotfiles/README.md`, section "Hooks". The rule-inject hook delivers
 the Dibs rules relevant to an action; a `git commit`/`git push` gets its rules as context.
 
-@RTK.md

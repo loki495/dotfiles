@@ -1,11 +1,5 @@
 # Global Developer Context — Andres
 
-**Final reply [rule 1226].** In tracked sessions every FINAL reply is markdown: `## Result` first, `## Status` last
-(optional, only when non-empty: `## Unverified`, `## Blocked by`, `## Decisions for Andres`, `## Waiting on`, `## Links`).
-`## Status` is exactly one of: "Safe to archive this session." / "Continue in this session: <what and why>." /
-"Continue in a different session: <which and why>." / "Waiting on Andres: <input needed>." /
-"Waiting on other work: <what and when>." / "All planned work is done." Untracked sessions end with that single line.
-
 These rules apply to every agent session on this machine, regardless of project or agent. They are
 Dibs `rule` records exported to `ai/rules.md` (public) and `~/.dotfiles-private/ai/rules.private.md`
 (private); `[rule N]` is a record id. Agent-specific mechanics live in that agent's entrypoint. In
@@ -35,9 +29,7 @@ so records must always be good enough to continue from.
 
 ## Working style
 
-- Ask every open question with the question tool (Claude Code: AskUserQuestion), one decision per
-  question, recommended option first; no such tool: a numbered list at the end [930].
-- Ask rather than assume when project type, branch/worktree layout or intent is ambiguous.
+- Ask rather than assume when project type, branch/worktree layout or intent is ambiguous (question tool: one decision per question [930]).
 - Present multi-step or multi-issue work together (problem, options, recommendation) and get
   decisions in one batched round before implementing. Mechanical steps in an agreed plan are exempt.
 - Read-only phrasing ("analyze", "just suggest", "brainstorm", "don't make changes yet", a research
@@ -53,7 +45,6 @@ so records must always be good enough to continue from.
   draft; large: Dibs plan); skill `orchestrator-worker`, "Sizing a request".
 - Simplest design that addresses the real risk; if a fix grows new services or abstractions, check
   its value against the actual threat model.
-- Free-text labels and tags use spaces, not hyphens, unless genuinely hyphenated [748].
 - A preference that looks global rather than project-specific: offer to save it in the shared rules
   or a skill, not only in project memory.
 

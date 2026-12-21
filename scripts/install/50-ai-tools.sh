@@ -12,7 +12,7 @@ mkdir -p ~/.claude
 # profile-only settings go in that profile's settings.local.json.
 for profile in ~/.claude ~/.claude-work; do
   [ -d "$profile" ] || continue
-  for f in CLAUDE.md RULES.md RTK.md settings.json statusline-command.sh; do
+  for f in CLAUDE.md RULES.md settings.json statusline-command.sh; do
     backup_and_link "$profile/$f" "$DOTFILES_ROOT/ai/$f"
   done
   for d in skills commands agents hooks lessons; do

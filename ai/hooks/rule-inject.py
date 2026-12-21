@@ -64,12 +64,10 @@ BASH = [  # (key, regex on the command)
 REMINDER = ("Rule 1226: end your reply with one status line: Safe to archive this session. / Continue in this "
             "session: ... / Continue in a different session: ... / Waiting on Andres: ... / Waiting on other "
             "work: ... / All planned work is done.")
-TRACKED_REMINDER = ("Rule 1226: final reply = `## Result` first, then only the non-empty of `## Unverified`, "
-                    "`## Blocked by`, `## Decisions for Andres` (no question tool only), `## Waiting on`, "
-                    "`## Links`, then `## Status` with exactly one of: Safe to archive this session. / Continue in "
-                    "this session: ... / Continue in a different session: ... / Waiting on Andres: ... / Waiting "
-                    "on other work: ... / All planned work is done. Short answer: Result + Status, or first line "
-                    "`Format: plain (reason)` for at most 8 lines with no decision or blocker.")
+TRACKED_REMINDER = ("Rule 1226: ## Result, then non-empty ## Unverified, ## Blocked by, ## Decisions for Andres, "
+                    "## Waiting on, ## Links, then ## Status: Safe to archive this session. / Continue in this "
+                    "session: ... / Continue in a different session: ... / Waiting on Andres: ... / Waiting on "
+                    "other work: ... / All planned work is done. Or `Format: plain (reason)`.")
 TEST_FILE = re.compile(r"(^|/)tests?/|(^|/)test_|_test\.|\.test\.|\.spec\.|Test\.php$")
 TOOLS = {  # tool name -> trigger key
     "Agent": "agent-launch", "Task": "agent-launch",

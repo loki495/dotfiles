@@ -32,7 +32,7 @@ link_entries "$PRIVATE_ROOT/systemd/user" "$DOTFILES_ROOT/.config/systemd/user"
 
 # Imported by ai/CLAUDE.md as @CLAUDE.private.md; a missing file is skipped silently.
 # ~/.claude/CLAUDE.md is a symlink to ai/CLAUDE.md and the import is a relative path,
-# so link the file in both places (next to the symlink too, the way RTK.md is)
+# so link the file in both places (next to the symlink too)
 # rather than depend on whether Claude Code resolves it from the link's directory
 # or from its target's. Checked end to end: a fresh session loads the notes.
 if [ -f "$PRIVATE_ROOT/ai/CLAUDE.private.md" ]; then

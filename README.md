@@ -225,7 +225,7 @@ symlinks these into this checkout, all of them gitignored here:
 
 | Private repo path | Linked to | What it is |
 | --- | --- | --- |
-| `ai/CLAUDE.private.md` | `ai/CLAUDE.private.md` and `~/.claude/CLAUDE.private.md` | Home-network notes (hosts, DNS, tunnel). `ai/CLAUDE.md` imports it with `@CLAUDE.private.md`. `~/.claude/CLAUDE.md` is a symlink to that file, so the notes are linked beside both (the way `RTK.md` is). A missing import is skipped silently and the rest loads |
+| `ai/CLAUDE.private.md` | `ai/CLAUDE.private.md` and `~/.claude/CLAUDE.private.md` | Home-network notes (hosts, DNS, tunnel). `ai/CLAUDE.md` imports it with `@CLAUDE.private.md`. `~/.claude/CLAUDE.md` is a symlink to that file, so the notes are linked beside both. A missing import is skipped silently and the rest loads |
 | `ai/skills/*`, `ai/codex-skills/*` | the same names under `ai/` | Skills that name real hosts and IPs |
 | `systemd/user/*` | `.config/systemd/user/*` | Units Sessioneer's `host-agent/install.sh` renders for one machine (absolute paths). `install.sh` rewrites them in place through the links |
 
@@ -445,7 +445,6 @@ than per tool.
   entrypoint (imports `RULES.md`, adds the context-window note). `AGENTS.md` is the
   vendor-neutral entrypoint, linked to `~/AGENTS.md` and read natively by Codex and
   Antigravity's `agy`; opencode lists `~/.claude/RULES.md` in its `instructions`.
-  `RTK.md` documents the `rtk` token-saving CLI proxy hook.
 - `skills/` — Laravel, Livewire, Pest, OpenCart, Rector, DB, frontend and git
   conventions, plus infrastructure/backup runbooks and an orchestrator-worker
   pattern for multi-agent runs.
@@ -519,6 +518,12 @@ to sessions run inside this checkout, not part of the linked `ai/` tree.
 past initiatives turned up.
 
 #### Hooks
+
+`rtk` (Rust Token Killer) is a token-saving CLI proxy: a Claude Code hook rewrites Bash commands
+(`git status` becomes `rtk git status`) and filters their output, cutting up to 90% of it. Run
+`rtk gain` for savings analytics, `rtk gain --history` for command history, `rtk discover` to find
+missed opportunities in Claude Code history, and `rtk proxy <cmd>` to run a command unfiltered. If
+`rtk gain` fails, the wrong binary (reachingforthejack/rtk, Rust Type Kit) may be installed.
 
 All projects:
 - **Push guard** (`hooks/push-guard.sh`, PreToolUse on Bash): any command containing `git push`
