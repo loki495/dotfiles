@@ -8,12 +8,13 @@ Do:
 2. Emit `[work <id, new or none> | <description> | <type>]` before related work; `none` allows small edits until the next prompt. Without hooks, claim through MCP/CLI.
 3. Never edit alongside another live claim; maintain checkpoints/heartbeat. Read-only work and research need no task; save only a durable result (lesson, research or decision) if it matters long term.
 
-## 728@9 Rule: Follow the session-flow state table before continuing or leaving a session
+## 728@10 Rule: Follow the session-flow state table before continuing or leaving a session
 When: Working, continuing, leaving or nearing quota.
 Do:
 1. At each step boundary read skill `session-flow` (state table, `thresholds.conf`) and decide GO, WARM TIGHT, CHECKPOINT, PARK, ROTATE, WAIT or DONE. Read `orchestrator-worker/work-tracking.md` and `session-handoff` for records and handoffs; checkpoint throughout and check `sessioneer --usage` before long work and periodically. At the park quota limit, start no new steps; finish or park safely.
 2. Plans, not sessions, are the unit of work. Continue/Waiting may retain claims. A session may be archived once every step it worked on is closed, claimed, or recorded as an open plan step. It must never be archived while it holds work that no plan step or claim owns. Before Archive/All-done/transfer, complete or hand off, then release; the stop gate blocks a final status that still holds claims.
 3. Give Andres the handoff id; report unclaimed work and safely archived replacements.
+4. For quota continuation of already-authorized work, automatically choose a model in the same tier from `orchestrator-worker/model-routing.md`, on an eligible profile or agent with room, keeping that tier's effort and preserving or narrowing permissions. Never downgrade; ask Andres before a higher tier, frontier, new work or paid escalation. This authorizes only continuation, never a push, live change or rule-record write.
 
 ## 729@7 Rule: Keep Dibs current, lean and readable
 When: Writing records or finishing/blocking a step.
@@ -154,12 +155,13 @@ Do:
 2. Cover Delivery, branch model/remotes, test/lint commands and environment, serving/setup, production/deployment and unusual conventions.
 3. Create only on permanent `local` when present; edit existing default-branch copies there. Update affected instructions with changes; trivial edits need no entry.
 
-## 926@6 Rule: Delegate bounded work using verified model tiers
+## 926@7 Rule: Delegate bounded work using verified model tiers
 When: Choosing workers or sessions.
 Do:
 1. Delegate >~10k-token output and mechanical bulk >~15 records; do ≤3 calls inline. This is the standing subagent request.
 2. Read `orchestrator-worker/model-routing.md`; follow ranked availability, launch reporting, authorization and bounded-worker checks. Frontier needs Andres and usage verification.
 3. Fresh workers use supported model/effort settings; full-history forks inherit both and cannot accept overrides.
+4. Automatic quota receivers follow rule 728 and `session-flow`: same tier and its supported effort, verified availability and eligible account, never a downgrade. A higher tier, frontier, new work or paid escalation requires Andres's approval.
 
 ## 927@4 Rule: File work under its actual project and preserve scope
 When: Filing tasks/notes/follow-ups or researching.
