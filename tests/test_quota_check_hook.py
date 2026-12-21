@@ -10,6 +10,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 HOOK = ROOT / 'ai/hooks/quota-check.sh'
+SAME_TIER_SENTENCE = ('Stay in the same model tier (model-routing.md) with its effort; never downgrade; '
+                      'a higher tier, frontier or new work needs Andres.')
 
 
 class QuotaCheckBase(unittest.TestCase):
@@ -110,6 +112,7 @@ class QuotaCheckTest(QuotaCheckBase):
                     self.assertIn(word, context)
                 self.assertRegex(context, r'(?i)park')
                 self.assertNotIn('askuserquestion', context)
+                self.assertIn(SAME_TIER_SENTENCE, details['additionalContext'])
         self.assertEqual(self.calls_made(), [['--next', 'source', '--json']] * 4)
 
     def test_only_quota_triggered_action_states_are_reported(self):

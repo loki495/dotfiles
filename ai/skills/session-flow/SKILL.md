@@ -78,6 +78,9 @@ Used by ROTATE, `/rotate` and `/orchestrate`.
   before choosing: never downgrade advanced work to balanced or mechanical because quota is free.
   An already authorized advanced step may continue on a capable advanced model. Frontier and new
   advanced planning or judgment work still need Andres's approval.
+- **`--next` receiver:** it carries the model and effort of the source's own tier (`model`,
+  `effort`, `tier`, `auto_start`), never a lower tier. `auto_start: false` (the source tier is
+  unknown, or it is frontier) means ask Andres before launching it.
 - **Profile (Claude only):** the account the work belongs to, `work` for the Work area or a repo of
   the current job, else `personal`. Pass `--profile` explicitly for a handoff so an inherited
   `CLAUDE_CONFIG_DIR` cannot select the wrong account.
@@ -95,8 +98,10 @@ exhausted or the current provider cannot serve the work. This covers the existin
 successive receivers, not new tasks, paid fallback, frontier escalation or wider permissions.
 An explicit instruction to wait, stop, use a particular provider/account, or disable continuation
 takes precedence. A plan's explicit `Auto-continue: off` also disables automatic launching.
-Absence of that setting does not revoke this quota-specific authorization. Context-only rotations
-keep the normal question procedure unless separately authorized.
+Absence of that setting does not revoke this quota-specific authorization. The plan line
+`Auto-continue agents: <agent>[, <agent>]` limits which agents may receive the work; the `--next`
+receiver respects it. Receivers stay in the source's tier, never a downgrade. Context-only
+rotations keep the normal question procedure unless separately authorized.
 The CLI's legacy `needs_approval: true` on quota rotations describes a routine launch offer;
 standing authorization satisfies that offer only. It never overrides a separate work/action gate.
 Context can win the CLI's `trigger` when quota is also high: inspect current quota before treating
@@ -110,8 +115,8 @@ a context-triggered decision as context-only.
 2. Read the next work order and choose its required tier, persona, model effort, tools and
    project/account eligibility using `model-routing.md`. Keep the original goal, accepted
    decisions, workdir and branch/worktree. Verify the agent's model listing and live quota;
-   the `--next` receiver is an account suggestion, not a capability decision. Skip unavailable
-   models and capped accounts. A stronger permitted non-frontier model is preferable to a
+   the `--next` receiver already holds the same-tier model and effort; check it still fits the
+   remaining work. Skip unavailable models and capped accounts. A stronger permitted non-frontier model is preferable to a
    downgrade; when no capable eligible receiver remains, file the handoff and PARK.
 3. Write the `session-handoff` comment before releasing claims. Include the required tier,
    effort, permission constraints, failed provider/model and any unresolved questions. Record
@@ -158,10 +163,11 @@ dotfiles provide agent-driven proactive handoffs, not a background watchdog for 
 
 ### Exact-model launch
 
-The current cross-agent `--rotate` refuses explicit `--model` and `--effort`; built-in plan
-auto-continue selects an account without preserving the work's tier. Do not use those paths for
-a quota handoff when they would lose the required capability. After the checks and claim release
-above, use a fresh Sessioneer launch with an explicit receiver model and supported effort:
+A cross-agent `--rotate` accepts `--model` and `--effort` only for a model listed in
+`model-routing.md`. Built-in plan auto-continue keeps the same-tier model and effort and starts
+only when the receiver's `auto_start` is true. Do not use a path that would lose the required
+capability. After the checks and claim release above, use a fresh Sessioneer launch with an
+explicit receiver model and supported effort:
 
 ```bash
 sessioneer --agent <receiver> --model <verified-model> --effort <supported-effort> \
