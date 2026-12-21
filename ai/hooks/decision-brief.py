@@ -30,9 +30,9 @@ BRIEF_LINE = re.compile(r'(?mi)^\s*(decide|context|where|why|risk|reversible|if 
 LINE_MAX = int(os.environ.get('BRIEF_LINE_MAX') or 140)
 OPTION_MAX = int(os.environ.get('BRIEF_OPTION_MAX') or 200)
 TOTAL_MAX = int(os.environ.get('BRIEF_TOTAL_MAX') or 700)
-RISKY = re.compile(r'\b(push|forc|delet|remov|rewrit|rebas|reset|send|sent|email|sms|charg|deploy|publish|prod|drop|'
+RISKY = re.compile(r'\b(push|forc|delet|remov|rewrit|rebas|reset|send|sent|email|sms|charg|deploy|publish|production|prod\b|drop|'
                    r'truncat|wip|overwrit|destroy|kill|merg|migrat|purg|revok|credential|secret|token|password|dns|'
-                   r'notif|post|upload|pay|release|archiv)', re.I)
+                   r'notif|post(?:s|ed|ing)?\b|upload|pay(?:s|ed|ing|ment|ments)?\b|release|archiv)', re.I)
 FAIL_OPEN_AFTER = 2
 DECAY_SECONDS = 30 * 60
 
