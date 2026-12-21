@@ -65,9 +65,7 @@ REMINDER = ("Rule 1226: end your reply with one status line: Safe to archive thi
             "session: ... / Continue in a different session: ... / Waiting on Andres: ... / Waiting on other "
             "work: ... / All planned work is done.")
 TRACKED_REMINDER = ("Rule 1226: ## Result, then non-empty ## Unverified, ## Blocked by, ## Decisions for Andres, "
-                    "## Waiting on, ## Links, then ## Status: Safe to archive this session. / Continue in this "
-                    "session: ... / Continue in a different session: ... / Waiting on Andres: ... / Waiting on "
-                    "other work: ... / All planned work is done. Or `Format: plain (reason)`.")
+                    "## Waiting on, ## Links, then ## Status (one fixed line), or `Format: plain (reason)`.")
 TEST_FILE = re.compile(r"(^|/)tests?/|(^|/)test_|_test\.|\.test\.|\.spec\.|Test\.php$")
 TOOLS = {  # tool name -> trigger key
     "Agent": "agent-launch", "Task": "agent-launch",

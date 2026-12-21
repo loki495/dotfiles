@@ -193,8 +193,9 @@ class RuleInjectTest(HookBase):
         self.assertIn('## Result', ctx)
         self.assertIn('## Status', ctx)
         self.assertIn('1226', ctx)
-        for phrase in STATUS_PHRASES:
-            self.assertIn(phrase, ctx)
+        for header in ('## Unverified', '## Blocked by', '## Decisions for Andres', '## Waiting on', '## Links'):
+            self.assertIn(header, ctx)
+        self.assertLess(ctx.index('## Result'), ctx.index('## Status'))
 
     def test_untracked_session_keeps_the_status_line_only(self):
         ctx = self.prompt('hello')['additionalContext']
