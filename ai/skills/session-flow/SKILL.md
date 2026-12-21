@@ -144,6 +144,13 @@ scheduled, schedule one with `--schedule-reset` before stopping. The wake's prom
 window has reset. Continue where you left off.", is the one prompt `context-budget.sh` lets past its
 cold-cache block; any other prompt after a long idle is still blocked once.
 
+Park gate (Claude): at PARK, `quota-check.sh` denies new work: file edits, subagents, claims, MCP
+tools outside Dibs, test runs and any Bash command off its read-only list. Reads, read-only Bash,
+`git add`/`git commit` of finished work, every `sessioneer` command and the other Dibs tools still
+run, which is what the PARK row needs. When Andres wants the session to keep working anyway, ask
+him through the question tool; only after he approves, run the `--lift-park` command the deny
+message names. The lift lasts until a check leaves PARK.
+
 An already exhausted or unavailable source cannot run a hook or prepare a new handoff. An active
 replacement uses `takeover` to recover the saved checkpoint and complete source conversation;
 never seize a verified live claim or assume the source's tools stopped with its model. These

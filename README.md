@@ -789,7 +789,18 @@ All projects:
   decision during a turn, at most once per session per `QUOTA_CHECK_SECONDS` (an environment
   setting, default 30 seconds). Quota pressure advises
   the agent to checkpoint and hand off to a capable model before tools become unavailable.
-  It never launches sessions itself or blocks a tool; failed or unreadable checks stay nonblocking.
+  It never launches sessions itself; failed or unreadable checks stay nonblocking.
+  At PARK it is also the park gate: `hooks/park-gate.py` classifies each call and the hook denies
+  new work (Edit, Write, MultiEdit, NotebookEdit, Agent, Task, `todo_claim`, `todo_scaffold_plan`,
+  MCP tools outside Dibs, and any Bash command that is not on its read-only list). Read-only Bash,
+  `git add`/`git commit`, every `sessioneer` command and the other Dibs tools pass, so the session
+  can still checkpoint, hand off and schedule its reset wake. Bash is split quote-aware on `&&`,
+  `||`, `;`, `|`, `&` and newlines, and fails closed: command substitution, heredocs, `eval`,
+  `bash -c`, `xargs`, `env`, file redirects and unknown commands are denied. The last check's state
+  is cached in the per-session marker, so parallel calls and calls between checks are gated too.
+  The deny message names `quota-check.sh --lift-park <key>`, which lifts the gate for that session
+  until a check leaves PARK; an agent runs it only after Andres approves through the question tool.
+  A missing `python3` or a classifier failure lets the call through with a notice.
   Codex and other agents make the same checks through the shared skill without a Claude hook.
 - **Rule inject** (`hooks/rule-inject.py`; PreToolUse on Bash, file edits, Agent, the Dibs
   create/revise/claim/complete/release tools; PostToolUse on `todo_claim`; SessionStart;

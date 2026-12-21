@@ -85,7 +85,8 @@ class QuotaCheckTest(QuotaCheckBase):
         event, group, hook = found[0]
         self.assertEqual(event, 'PreToolUse')
         matcher = group['matcher']
-        for tool in ('Bash', 'Edit', 'Write', 'MultiEdit', 'Agent', 'mcp__dibs__todo_claim'):
+        for tool in ('Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Agent',
+                     'Task', 'Skill', 'mcp__dibs__todo_claim'):
             with self.subTest(tool=tool):
                 self.assertIsNotNone(re.fullmatch(matcher, tool))
         for tool in ('Read', 'AskUserQuestion'):
