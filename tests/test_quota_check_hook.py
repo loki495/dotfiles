@@ -58,7 +58,7 @@ sys.exit(int(os.environ.get('TEST_USAGE_RC' if usage else 'TEST_RC', '0')))
             payload = {'session_id': 'source', 'hook_event_name': 'PreToolUse'}
         raw = payload if isinstance(payload, str) else json.dumps(payload)
         return subprocess.run([str(HOOK)], input=raw, text=True, capture_output=True,
-                              env=env or self.env, timeout=7)
+                              env=env or self.env, timeout=7, cwd=self.root)
 
     def calls_made(self):
         return [json.loads(line) for line in self.calls.read_text().splitlines()] if self.calls.exists() else []
