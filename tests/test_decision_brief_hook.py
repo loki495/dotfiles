@@ -221,29 +221,33 @@ class DecisionBriefHookTest(unittest.TestCase):
         script.chmod(0o755)
         self.env['SESSIONEER_BIN'] = str(script)
 
-    def test_interactive_tag_bypasses_the_low_risk_deny(self):
-        self.fake_sessioneer('{"ok": true, "tags": ["project x", "interactive"]}')
+    def test_ask_me_tag_bypasses_the_low_risk_deny(self):
+        self.fake_sessioneer('{"ok": true, "tags": ["project x", "ask me"]}')
         self.assert_silent(self.ask(question(rev='yes, low stakes')))
+
+    def test_interactive_role_tag_alone_keeps_the_deny(self):
+        self.fake_sessioneer('{"ok": true, "tags": ["interactive"]}')
+        self.deny_reason(self.ask(question(rev='yes, low stakes')))
 
     def test_worker_tags_keep_the_low_risk_deny(self):
         self.fake_sessioneer('{"ok": true, "tags": ["worker"]}')
         self.assertIn('Decided by default:', self.deny_reason(self.ask(question(rev='yes, low stakes'))))
 
     def test_failed_or_garbage_lookup_counts_as_automated(self):
-        self.fake_sessioneer('{"ok": false, "tags": ["interactive"]}')
+        self.fake_sessioneer('{"ok": false, "tags": ["ask me"]}')
         self.deny_reason(self.ask(question(rev='yes, low stakes')))
         self.fake_sessioneer('not json')
         self.deny_reason(self.ask(question(rev='yes, low stakes')))
 
-    def test_env_override_forces_interactive_and_automated(self):
-        self.env['BRIEF_INTERACTIVE'] = '1'
+    def test_env_override_forces_ask_me_and_auto_answer(self):
+        self.env['BRIEF_ASK_ME'] = '1'
         self.assert_silent(self.ask(question(rev='yes, low stakes')))
-        self.fake_sessioneer('{"ok": true, "tags": ["interactive"]}')
-        self.env['BRIEF_INTERACTIVE'] = '0'
+        self.fake_sessioneer('{"ok": true, "tags": ["ask me"]}')
+        self.env['BRIEF_ASK_ME'] = '0'
         self.deny_reason(self.ask(question(rev='yes, low stakes')))
 
-    def test_interactive_session_still_gets_brief_format_checks(self):
-        self.fake_sessioneer('{"ok": true, "tags": ["interactive"]}')
+    def test_ask_me_session_still_gets_brief_format_checks(self):
+        self.fake_sessioneer('{"ok": true, "tags": ["ask me"]}')
         self.deny_reason(self.ask(without(question(rev='yes, low stakes'), 'Why:')))
 
     def test_eligible_deny_never_opens_the_fail_open(self):

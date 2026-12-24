@@ -776,8 +776,9 @@ All projects:
   migrat, purg, revok, credential, secret, token, password, dns, notif, post, upload, pay, release, archiv),
   it denies with an instruction to take the recommended option and log a `Decided by default:` comment.
   A session whose Sessioneer record (`sessioneer --show <session_id> --json`, `SESSIONEER_BIN` overrides
-  the binary) carries the `interactive` tag skips that deny and asks normally; a failed lookup counts as
-  automated, and the format checks still apply. `BRIEF_INTERACTIVE=1|0` overrides the lookup for tests.
+  the binary) carries the `ask me` tag skips that deny and asks normally (opt in per session with
+  `sessioneer --tag-add 'ask me'`; the default is auto-answer). A failed lookup counts as auto-answer, and the
+  format checks still apply. `BRIEF_ASK_ME=1|0` overrides the lookup for tests.
   Sessioneer draws the brief as a headline, a context line, a recommendation callout and a risk chip.
   Test: `tests/test_decision_brief_hook.py`.
 - **Context budget** (`hooks/context-budget.sh`, UserPromptSubmit): reads its numbers from
