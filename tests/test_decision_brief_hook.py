@@ -58,6 +58,7 @@ class DecisionBriefHookTest(unittest.TestCase):
         t = Path(self.tmp.name)
         (t / 'home').mkdir()
         self.env = {k: v for k, v in os.environ.items() if not k.startswith('BRIEF_')}
+        self.env['SESSIONEER_BIN'] = str(t / 'no-such-sessioneer')
         self.env.update({'HOME': str(t / 'home'), 'BRIEF_STATE_DIR': str(t / 'state')})
 
     def run_hook(self, payload=None, raw=None):
@@ -213,6 +214,37 @@ class DecisionBriefHookTest(unittest.TestCase):
     def test_all_eligible_multi_question_is_denied(self):
         reason = self.deny_reason(self.ask(question(header='A', rev='yes, low stakes'), question(header='B', rev='yes, low stakes')))
         self.assertIn('Decided by default:', reason)
+
+    def fake_sessioneer(self, reply):
+        script = Path(self.tmp.name) / 'sessioneer'
+        script.write_text('#!/bin/sh\ncat <<\'EOF\'\n' + reply + '\nEOF\n')
+        script.chmod(0o755)
+        self.env['SESSIONEER_BIN'] = str(script)
+
+    def test_interactive_tag_bypasses_the_low_risk_deny(self):
+        self.fake_sessioneer('{"ok": true, "tags": ["project x", "interactive"]}')
+        self.assert_silent(self.ask(question(rev='yes, low stakes')))
+
+    def test_worker_tags_keep_the_low_risk_deny(self):
+        self.fake_sessioneer('{"ok": true, "tags": ["worker"]}')
+        self.assertIn('Decided by default:', self.deny_reason(self.ask(question(rev='yes, low stakes'))))
+
+    def test_failed_or_garbage_lookup_counts_as_automated(self):
+        self.fake_sessioneer('{"ok": false, "tags": ["interactive"]}')
+        self.deny_reason(self.ask(question(rev='yes, low stakes')))
+        self.fake_sessioneer('not json')
+        self.deny_reason(self.ask(question(rev='yes, low stakes')))
+
+    def test_env_override_forces_interactive_and_automated(self):
+        self.env['BRIEF_INTERACTIVE'] = '1'
+        self.assert_silent(self.ask(question(rev='yes, low stakes')))
+        self.fake_sessioneer('{"ok": true, "tags": ["interactive"]}')
+        self.env['BRIEF_INTERACTIVE'] = '0'
+        self.deny_reason(self.ask(question(rev='yes, low stakes')))
+
+    def test_interactive_session_still_gets_brief_format_checks(self):
+        self.fake_sessioneer('{"ok": true, "tags": ["interactive"]}')
+        self.deny_reason(self.ask(without(question(rev='yes, low stakes'), 'Why:')))
 
     def test_eligible_deny_never_opens_the_fail_open(self):
         q = question(rev='yes, low stakes')

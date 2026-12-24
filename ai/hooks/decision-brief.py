@@ -12,13 +12,16 @@ clock for tests). A missing or empty session_id is never counted and writes no s
 A call with a low-risk question (`Risk: low`, or the older `yes, low stakes` or `yes, low-stakes`) is denied with an instruction
 to take the recommended option and note `Decided by default:`, unless a risky word stem (matched at a word start,
 any suffix) appears in the question text or any option label or description; that deny never counts toward the
-fail-open. State lives in BRIEF_STATE_DIR (default ~/.local/state/decision-brief/), written atomically.
+fail-open. The deny is skipped (the question is asked normally) in an interactive session: one whose Sessioneer record
+(`SESSIONEER_BIN` or `sessioneer`, `--show <session_id> --json`) carries the `interactive` tag; a failed or unreadable
+lookup counts as automated. BRIEF_INTERACTIVE=1 or 0 overrides the lookup for tests. State lives in BRIEF_STATE_DIR (default ~/.local/state/decision-brief/), written atomically.
 Always exits 0.
 """
 import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -130,6 +133,23 @@ def eligible(question):
     return not RISKY.search('\n'.join(parts))
 
 
+def interactive(session):
+    """True when Sessioneer tags this session `interactive` (Andres drives it); any failure means automated."""
+    forced = os.environ.get('BRIEF_INTERACTIVE')
+    if forced in ('0', '1'):
+        return forced == '1'
+    if not isinstance(session, str) or not session:
+        return False
+    try:
+        proc = subprocess.run([os.environ.get('SESSIONEER_BIN') or 'sessioneer', '--show', session, '--json'],
+                              capture_output=True, text=True, timeout=2)
+        record = json.loads(proc.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+    tags = record.get('tags') if isinstance(record, dict) and record.get('ok') is True else None
+    return isinstance(tags, list) and 'interactive' in tags
+
+
 def name_of(question, index):
     return text_of(question.get('header')) or text_of(question.get('question'))[:60] or f'question {index + 1}'
 
@@ -178,6 +198,8 @@ def main():
         return
 
     names = [name_of(q, i) for i, q in enumerate(questions) if eligible(q)]
+    if names and interactive(session):
+        names = []
     if names:
         emit('deny', permissionDecisionReason=(
             'Do not ask the user about these low-risk questions: ' + ', '.join(names) + '. '
