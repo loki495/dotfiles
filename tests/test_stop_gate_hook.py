@@ -763,5 +763,277 @@ class CombinedFormatTest(unittest.TestCase):
         self.assertTrue((Path(self.tmp.name) / 'state' / 'format-bypass.jsonl').exists())
 
 
+COMMIT = 'git commit -m "Fix the parser"'
+UNFINISHED = (SAME, OTHER, ANDRES, WORK)
+HELD5 = 'echo \'[{"issueId":5}]\''
+NO_CLAIM = 'echo "[]"'
+
+
+class CommitCheckpointTest(unittest.TestCase):
+    """An unfinished status after a commit needs a Dibs checkpoint or handoff positioned after that commit.
+
+    Intent: work committed in a session that is not done must leave a record a cold session can continue from.
+    Last commit = last successful Bash call running a history-making git subcommand (commit, cherry-pick,
+    revert, am, merge, rebase), allowing git global options and env/timeout/cd prefixes; read-only git and
+    "git commit" inside quotes, heredoc bodies or echo do not count. Checkpoint = a successful *__todo_comment,
+    todo_release, todo_complete or todo_revise MCP call, a successful Bash Dibs CLI todo:comment/release/
+    complete/revise, or a ```dibs block with a note/append/done line in an assistant message after the commit
+    (the final message included). Aborts, dry runs, help, --show-current-patch, --no-commit and -n for
+    cherry-pick/revert are not commits (`git commit -n` is). The check applies only while the session holds a
+    Dibs claim (the gate's claims command); no claim, a failing or unreadable claims answer, done statuses,
+    repeated stops, DIBS_STOP_GATE=off and unreadable transcripts are never blocked by it. The reason names the
+    commit and asks for a checkpoint, mentioning a ```dibs block. Every other check is neutralized here (lesson
+    off, a question asked at the end of the turn, format log); with a held claim on a different-session or done
+    status the existing claim check still blocks, so there "allowed" means no commit-checkpoint reason.
+    """
+
+    setUp = StopGateTest.setUp
+    run_hook = StopGateTest.run_hook
+    dbs = StopGateTest.dbs
+    claim_five_via_block = StopGateTest.claim_five_via_block
+
+    def ident(self):
+        self.n = getattr(self, 'n', 0) + 1
+        return f'c{self.n}'
+
+    def tool(self, name, error=False, content='ok', **args):
+        i = self.ident()
+        return [use(name, i, **args), result(i, content, error)]
+
+    def sh(self, command, error=False, content='ok'):
+        return self.tool('Bash', error=error, content=content, command=command)
+
+    def commit(self, command=COMMIT, error=False):
+        return self.sh(command, error=error, content='[master 1a2b3c4] Fix the parser\n 1 file changed, 2 insertions(+)')
+
+    def mcp(self, name='mcp__dibs__todo_comment', error=False):
+        return self.tool(name, error=error, issueId=5, body='Checkpoint: parser fixed, tests next.')
+
+    @staticmethod
+    def said(text):
+        return {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': text}]}}
+
+    def stop(self, entries, status=SAME, message=None, claims=HELD5, env=None, ask=True, **extra):
+        self.claim_check_may_block = claims != NO_CLAIM and status in (OTHER, SAFE, DONE) and not extra.get('stop_hook_active')
+        path = Path(self.tmp.name) / 'transcript.jsonl'
+        tail = self.tool('AskUserQuestion', questions=[]) if ask else []
+        path.write_text(''.join(json.dumps(e, separators=(',', ':')) + '\n' for e in [*entries, *tail]))
+        proc = self.run_hook(claims, env={'DIBS_LESSON_PROMPT': 'off', **(env or {})},
+                             extra={'last_assistant_message': message or f'Report.\n{status}',
+                                    'transcript_path': str(path), **extra})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertLessEqual(proc.stdout.count('"decision"'), 1, proc.stdout)
+        return json.loads(proc.stdout) if proc.stdout.strip() else {}
+
+    def assert_checkpoint_block(self, out, msg=None):
+        self.assertEqual(out.get('decision'), 'block', msg)
+        reason = out['reason'].lower()
+        self.assertIn('commit', reason, msg)
+        self.assertTrue('checkpoint' in reason or 'handoff' in reason, msg)
+        self.assertIn('dibs', reason, msg)
+        self.assertIn('```dibs', out['reason'], msg)
+
+    def assert_allowed(self, out, msg=None):
+        if getattr(self, 'claim_check_may_block', False) and 'decision' in out:
+            self.assertNotIn('commit', out['reason'].lower(), msg)
+            self.assertNotIn('```dibs', out['reason'], msg)
+        else:
+            self.assertNotIn('decision', out, msg)
+
+    # --- C1/C4: which statuses are checked ---
+
+    def test_each_unfinished_status_after_an_uncheckpointed_commit_blocks(self):
+        for status in UNFINISHED:
+            with self.subTest(status=status):
+                self.assert_checkpoint_block(self.stop([prompt(), *self.commit()], status=status), status)
+
+    def test_done_statuses_are_not_checked(self):
+        for status in (SAFE, DONE):
+            with self.subTest(status=status):
+                self.assert_allowed(self.stop([prompt(), *self.commit()], status=status), status)
+
+    def test_no_commit_in_the_session_does_not_block(self):
+        for status in UNFINISHED:
+            with self.subTest(status=status):
+                self.assert_allowed(self.stop([prompt(), *self.sh('git status'), *self.sh('pytest -q')], status=status))
+
+    def test_a_commit_from_an_earlier_turn_still_counts(self):
+        out = self.stop([prompt('first'), *self.commit(), self.said('Committed.'), prompt('second'), *self.sh('ls')])
+        self.assert_checkpoint_block(out)
+
+    # --- C2: what counts as the last commit ---
+
+    def test_history_making_git_subcommands_count_as_a_commit(self):
+        commands = (
+            COMMIT, 'git commit -am "x"', 'git -C /tmp/repo commit -m x', 'git -c user.name=t -c user.email=t@t commit -m x',
+            'git --no-pager -C /tmp/repo commit -m x', 'cd /tmp/repo && git commit -m x', 'env GIT_AUTHOR_NAME=t git commit -m x',
+            'timeout 60 git commit -m x', 'git add -A && git commit -m x', 'git status; git commit -m x',
+            'git commit -m "$(cat <<\'EOF\'\nFix the parser\n\nCo-Authored-By: x\nEOF\n)"',
+            'git cherry-pick 1a2b3c4', 'git revert --no-edit HEAD', 'git am < fix.patch', 'git merge --ff-only feature',
+            'git rebase origin/master', 'git rebase --continue', 'GIT_EDITOR=true git rebase --continue',
+            'git -C /tmp/repo cherry-pick 1a2b3c4', 'git commit -n -m x', 'git commit -am x -n')
+        for command in commands:
+            with self.subTest(command=command):
+                self.assert_checkpoint_block(self.stop([prompt(), *self.commit(command)]), command)
+
+    def test_read_only_git_and_quoted_or_echoed_commits_do_not_count(self):
+        commands = (
+            'git log --oneline -5', 'git show HEAD', 'git log --grep commit', 'git log --grep "git commit"', 'git status',
+            'git diff --cached', 'git help commit', 'echo git commit -m x', 'echo "git commit -m x"',
+            'grep -n "git commit" README.md', 'sessioneer --send peer "run git commit now"',
+            "cat > notes.txt <<'EOF'\ngit commit -m x\nEOF", "printf '%s\\n' 'git rebase --continue'")
+        for command in commands:
+            with self.subTest(command=command):
+                self.assert_allowed(self.stop([prompt(), *self.sh(command)]), command)
+
+    def test_aborts_dry_runs_help_and_no_commit_forms_do_not_count(self):
+        commands = (
+            'git merge --abort', 'git rebase --abort', 'git cherry-pick --abort', 'git revert --abort', 'git am --abort',
+            'git rebase --quit', 'git cherry-pick --quit', 'git revert --quit', 'git am --quit', 'git -C /tmp/repo merge --abort',
+            'git commit --dry-run -m x', 'git commit --help', 'git rebase --help', 'git am --show-current-patch',
+            'git rebase --show-current-patch', 'git merge --no-commit feature', 'git cherry-pick --no-commit 1a2b3c4',
+            'git revert --no-commit HEAD', 'git cherry-pick -n 1a2b3c4', 'git revert -n HEAD')
+        for command in commands:
+            with self.subTest(command=command):
+                self.assert_allowed(self.stop([prompt(), *self.commit(command)]), command)
+
+    def test_commit_then_checkpoint_then_merge_abort_is_allowed(self):
+        cli = 'docker exec -u www-data dibs-app php artisan todo:comment 5 --body "Checkpoint"'
+        for status in UNFINISHED:
+            with self.subTest(status=status):
+                entries = [prompt(), *self.commit(), *self.sh(cli), *self.sh('git merge --abort')]
+                self.assert_allowed(self.stop(entries, status=status), status)
+
+    def test_a_failed_commit_does_not_count(self):
+        self.assert_allowed(self.stop([prompt(), *self.commit(error=True)]))
+
+    def test_a_failed_commit_after_a_checkpoint_does_not_move_the_last_commit(self):
+        self.assert_allowed(self.stop([prompt(), *self.commit(), *self.mcp(), *self.commit(error=True)]))
+
+    def test_read_only_git_after_the_checkpoint_does_not_move_the_last_commit(self):
+        self.assert_allowed(self.stop([prompt(), *self.commit(), *self.mcp(), *self.sh('git log -1'), *self.sh('git show HEAD')]))
+
+    def test_a_second_commit_after_the_checkpoint_needs_a_new_one(self):
+        self.assert_checkpoint_block(self.stop([prompt(), *self.commit(), *self.mcp(), *self.commit('git commit -m two')]))
+        self.assert_allowed(self.stop([prompt(), *self.commit(), *self.mcp(), *self.commit('git commit -m two'), *self.mcp()]))
+
+    # --- C3: what counts as a checkpoint or handoff after it ---
+
+    def test_dibs_mcp_checkpoint_calls_after_the_commit_allow(self):
+        for name in ('mcp__dibs__todo_comment', 'mcp__dibs__todo_release', 'mcp__dibs__todo_complete', 'mcp__dibs__todo_revise',
+                     'mcp__dibs-local__todo_comment', 'mcp__plugin_dibs_dibs__todo_release'):
+            for status in UNFINISHED:
+                with self.subTest(name=name, status=status):
+                    self.assert_allowed(self.stop([prompt(), *self.commit(), *self.mcp(name)], status=status), name)
+
+    def test_a_failed_mcp_checkpoint_does_not_count(self):
+        for name in ('mcp__dibs__todo_comment', 'mcp__dibs__todo_release', 'mcp__dibs__todo_complete', 'mcp__dibs__todo_revise'):
+            with self.subTest(name=name):
+                self.assert_checkpoint_block(self.stop([prompt(), *self.commit(), *self.mcp(name, error=True)]), name)
+
+    def test_other_dibs_tools_are_not_a_checkpoint(self):
+        for name in ('mcp__dibs__todo_show', 'mcp__dibs__todo_claim', 'mcp__dibs__todo_search', 'mcp__dibs__todo_status'):
+            with self.subTest(name=name):
+                self.assert_checkpoint_block(self.stop([prompt(), *self.commit(), *self.mcp(name)]), name)
+
+    def test_dibs_cli_checkpoint_commands_after_the_commit_allow(self):
+        for command in ('docker exec -u www-data dibs-app php artisan todo:comment 5 --body "Checkpoint"',
+                        'docker exec -u www-data dibs-app php artisan todo:release 5',
+                        'docker exec -u www-data dibs-app php artisan todo:complete 5 --sha 1a2b3c4',
+                        'docker exec -u www-data dibs-app php artisan todo:revise 5 --body x'):
+            with self.subTest(command=command):
+                self.assert_allowed(self.stop([prompt(), *self.commit(), *self.sh(command)]), command)
+
+    def test_failed_or_read_only_dibs_cli_commands_are_not_a_checkpoint(self):
+        entries = (self.sh('docker exec -u www-data dibs-app php artisan todo:comment 5 --body x', error=True),
+                   self.sh('docker exec -u www-data dibs-app php artisan todo:show 5'),
+                   self.sh('docker exec -u www-data dibs-app php artisan todo:agent:claims --held-by=sess-1'))
+        for after in entries:
+            with self.subTest(command=after[0]['message']['content'][0]['input']['command']):
+                self.assert_checkpoint_block(self.stop([prompt(), *self.commit(), *after]))
+
+    def test_dibs_block_checkpoint_lines_in_a_later_assistant_message_allow(self):
+        for block in ('note 5: parser fixed, tests next', 'append 5 ## Progress\n  parser fixed',
+                      'done 5 sha=1a2b3c4 tests="none: docs only" :: fixed the parser'):
+            with self.subTest(block=block):
+                text = f'Checkpoint.\n```dibs\n{block}\n```\n'
+                self.assert_allowed(self.stop([prompt(), *self.commit(), self.said(text), *self.sh('ls')]), block)
+
+    def test_a_dibs_note_in_the_final_message_being_stopped_allows(self):
+        self.claim_five_via_block()
+        message = f'Report.\n```dibs\nnote 5: parser fixed in the commit, tests next\n```\n{SAME}'
+        out = self.stop([prompt(), *self.commit()], message=message)
+        self.assert_allowed(out)
+        self.assertEqual(len([c for c in self.dbs()['log'] if c[0] == 'comment']), 1)
+
+    def test_dibs_blocks_without_a_checkpoint_line_or_outside_an_assistant_message_do_not_count(self):
+        cases = {'claim only': self.said('```dibs\nclaim 5\n```'),
+                 'atlas only': self.said('```dibs\natlas stop gate: checkpoint check\n```'),
+                 'note outside a fence': self.said('note 5: parser fixed'),
+                 'other fence': self.said('```\nnote 5: parser fixed\n```'),
+                 'user message': prompt('```dibs\nnote 5: parser fixed\n```')}
+        for label, entry in cases.items():
+            with self.subTest(case=label):
+                self.assert_checkpoint_block(self.stop([prompt(), *self.commit(), entry, *self.sh('ls')]), label)
+
+    def test_a_checkpoint_before_the_commit_does_not_count(self):
+        befores = {'mcp': self.mcp(), 'cli': self.sh('docker exec -u www-data dibs-app php artisan todo:comment 5 --body x'),
+                   'block': [self.said('```dibs\nnote 5: starting\n```')]}
+        for label, before in befores.items():
+            with self.subTest(case=label):
+                self.assert_checkpoint_block(self.stop([prompt(), *before, *self.commit()]), label)
+
+    # --- C5: repeats, switches, missing input, outages ---
+
+    def test_a_repeated_stop_is_not_blocked(self):
+        for status in UNFINISHED:
+            with self.subTest(status=status):
+                self.assert_allowed(self.stop([prompt(), *self.commit()], status=status, stop_hook_active=True))
+
+    def test_gate_off_skips_the_check(self):
+        for status in UNFINISHED:
+            with self.subTest(status=status):
+                self.assert_allowed(self.stop([prompt(), *self.commit()], status=status, env={'DIBS_STOP_GATE': 'off'}))
+
+    def test_missing_or_unreadable_transcript_allows(self):
+        for path in (self.tmp.name, str(Path(self.tmp.name) / 'absent.jsonl'), None):
+            with self.subTest(path=path):
+                proc = self.run_hook(HELD5, env={'DIBS_LESSON_PROMPT': 'off'},
+                                     extra={'last_assistant_message': f'Report.\n{SAME}', **({'transcript_path': path} if path else {})})
+                self.assertEqual((proc.returncode, proc.stdout.strip()), (0, ''))
+        junk = Path(self.tmp.name) / 'junk.jsonl'
+        junk.write_bytes(b'\xff not json\n[1]\n')
+        proc = self.run_hook(HELD5, env={'DIBS_LESSON_PROMPT': 'off'},
+                             extra={'last_assistant_message': f'Report.\n{SAME}', 'transcript_path': str(junk)})
+        self.assertEqual((proc.returncode, proc.stdout.strip()), (0, ''))
+
+    def test_no_claim_held_is_not_checked(self):
+        for status in UNFINISHED:
+            with self.subTest(status=status):
+                self.assert_allowed(self.stop([prompt(), *self.commit()], status=status, claims=NO_CLAIM), status)
+
+    def test_a_small_edit_commit_waiting_on_a_push_confirmation_is_allowed(self):
+        out = self.stop([prompt('fix the typo'), *self.sh('git add README.md'), *self.commit('git commit -m "Fix typo"')],
+                        message='Committed the typo fix.\nWaiting on Andres: confirm push.', claims=NO_CLAIM)
+        self.assert_allowed(out)
+
+    def test_a_failing_or_unreadable_claims_answer_skips_the_check(self):
+        for claims in ('exit 1', 'echo "not json"'):
+            for status in UNFINISHED:
+                with self.subTest(claims=claims, status=status):
+                    self.assert_allowed(self.stop([prompt(), *self.commit()], status=status, claims=claims), status)
+
+    def test_the_claims_command_gets_this_session_id(self):
+        args = Path(self.tmp.name) / 'claim-args'
+        out = self.stop([prompt(), *self.commit()], claims=f'echo "$@" >> {args}; echo \'[{{"issueId":5}}]\'')
+        self.assert_checkpoint_block(out)
+        self.assertIn('--held-by=sess-1', args.read_text())
+
+    def test_joins_a_held_claim_on_a_handoff_status_in_one_block(self):
+        out = self.stop([prompt(), *self.commit()], status=OTHER, claims='echo \'[{"issueId":7}]\'')
+        self.assert_checkpoint_block(out)
+        self.assertIn('task 7', out['reason'])
+
+
 if __name__ == '__main__':
     unittest.main()

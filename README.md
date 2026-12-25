@@ -664,7 +664,8 @@ All projects:
   - a `Continue in a different session:` status without a launch offer (below, default);
   - open claims, for any status, and idle sessions it spawned that are not archived, for completion
     statuses only;
-  - the lesson check (below).
+  - the lesson check (below);
+  - the checkpoint check (below).
 
   Continue and Waiting statuses keep the claim and renew its lease. Archive and all-done statuses require a
   completion or release; continuing in another session requires a handoff and release.
@@ -700,6 +701,18 @@ All projects:
   `DIBS_STOP_GATE=off` skips the check. It is one check in the combined block and still applies when
   Dibs is unreachable. Only Claude Code has this gate: Codex's `Stop` hook only reports status to
   Sessioneer, and agy and opencode run no stop gate, so they follow rule 930's text.
+
+  **Checkpoint check:** an unfinished status (`Continue in this session:`, `Continue in a different session:`,
+  `Waiting on Andres:`, `Waiting on other work:`) of a session holding a Dibs claim blocks once when its last
+  successful history-making git call (commit, cherry-pick, revert, am, merge or rebase; git global options, `cd ... &&`
+  and env/timeout prefixes allowed) has no Dibs checkpoint after it. A checkpoint is a successful `todo_comment`,
+  `todo_release`, `todo_complete` or `todo_revise` MCP call or `todo:*` CLI call, or a `dibs` block with a `note`,
+  `append` or `done` line in an assistant message, including the final one. `stop-gate-launch.py --checkpoint` reads
+  the transcript and takes the final message on stdin. Not a commit: quoted, echoed or heredoc text, read-only git,
+  failed calls, and calls with `--abort`, `--quit`, `--dry-run`, `--help`, `--show-current-patch` or `--no-commit`
+  (or `-n` for cherry-pick and revert). Not seen: `sudo git`, `bash -c 'git ...'` and `git pull`. A claim-free session
+  (small edits) is not asked. Overrides: a repeated stop (`stop_hook_active`) is not blocked again and gets a
+  warning, and `DIBS_STOP_GATE=off` skips it. An unreadable transcript or an unreachable Dibs allows.
 
   **Plain-text questions:** a reply that ends with `Waiting on Andres:`, or whose last paragraph ends in a
   question mark, blocks once unless the current turn called `AskUserQuestion` (`stop-gate-launch.py --asked`

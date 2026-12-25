@@ -13,6 +13,9 @@
 # once per turn unless the turn called AskUserQuestion (stop-gate-launch.py --asked; an unreadable transcript allows).
 # Launch offer: "Continue in a different session" blocks once unless this turn called AskUserQuestion or the
 # session already launched one with sessioneer (stop-gate-launch.py; an unreadable transcript allows).
+# Checkpoint: an unfinished status (Continue or Waiting) of a session holding a claim blocks once when the transcript's
+# last successful git commit, cherry-pick, revert, am, merge or rebase has no Dibs checkpoint after it
+# (stop-gate-launch.py --checkpoint).
 # Lesson check: the first completion status of a session whose transcript shows work (an edit, a Dibs claim or
 # completion, a failed tool call) asks once for a draft lesson. Marker in STOP_GATE_STATE_DIR; if it cannot be
 # written nothing is asked. DIBS_LESSON_PROMPT=off disables it.
@@ -108,17 +111,42 @@ if [ "$status" = 'Continue in a different session:' ] && [ "$active" != true ]; 
   fi
 fi
 
+read -r -a cmd <<<"${DIBS_CLAIMS_CMD:-docker exec -u www-data dibs-app php artisan todo:agent:claims}"
+claims_state=""  # "", ok or failed; the claims query runs at most once per stop
+fetch_claims() {
+  [ -n "$claims_state" ] && { [ "$claims_state" = ok ]; return; }
+  claims_state=unreachable
+  out=$(timeout 8 "${cmd[@]}" --held-by="$session" 2>/dev/null) || return 1
+  claims_state=unreadable
+  count=$(jq 'length' <<<"$out" 2>/dev/null) || return 1
+  claims_state=ok
+}
+
+# Unfinished claimed work committed since the session's last Dibs checkpoint: ask for one, once (a repeated stop only
+# warns). Claim-free small edits are not asked, and a Dibs outage skips the check.
+case "$status" in
+  'Continue in this session:'|'Continue in a different session:'|'Waiting on Andres:'|'Waiting on other work:')
+    if [ -n "$msg" ] && [ -f "$transcript" ] \
+      && [ "$(printf '%s' "$msg" | "$here/stop-gate-launch.py" --checkpoint "$transcript" 2>/dev/null)" = missing ] \
+      && fetch_claims && [ "$count" -gt 0 ]; then
+      if [ "$active" = true ]; then
+        sysmsgs+=("Stopped with unfinished work committed since the last Dibs checkpoint; write a checkpoint or handoff.")
+      else
+        reasons+=("This session committed since its last Dibs checkpoint and ends with unfinished work. Write a checkpoint or handoff comment on the claimed task or plan (todo_comment, or a \`\`\`dibs block with a note <id>: line) with the commit SHA, the state and the next step, so a cold session can continue.")
+      fi
+    fi ;;
+esac
+
 case "$status" in
   'Continue in this session:'|'Waiting on Andres:'|'Waiting on other work:') emit ;;
 esac
 
-read -r -a cmd <<<"${DIBS_CLAIMS_CMD:-docker exec -u www-data dibs-app php artisan todo:agent:claims}"
-if ! out=$(timeout 8 "${cmd[@]}" --held-by="$session" 2>/dev/null); then
-  sysmsgs+=("Stop gate skipped: Dibs unreachable or errored, so open claims were not checked.")
-  emit
-fi
-if ! count=$(jq 'length' <<<"$out" 2>/dev/null); then
-  sysmsgs+=("Stop gate skipped: unreadable answer from Dibs, so open claims were not checked.")
+if ! fetch_claims; then
+  if [ "$claims_state" = unreachable ]; then
+    sysmsgs+=("Stop gate skipped: Dibs unreachable or errored, so open claims were not checked.")
+  else
+    sysmsgs+=("Stop gate skipped: unreadable answer from Dibs, so open claims were not checked.")
+  fi
   emit
 fi
 held=$(jq -r 'map("task \(.issueId)") | join(", ")' <<<"$out")
