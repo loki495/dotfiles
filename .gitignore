@@ -73,3 +73,6 @@ __pycache__/
 /.config/systemd/user/*.wants/advisory-scanner.service
 /.config/systemd/user/jacker-linkedin-scan.service
 /.config/systemd/user/*.wants/jacker-linkedin-scan.service
+
+# Claude Code moves deleted skills here; not config.
+ai/skills/.trash/
