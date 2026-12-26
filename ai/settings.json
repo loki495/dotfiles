@@ -498,6 +498,16 @@
             "command": "$HOME/.claude/hooks/dibs-block.py checkpoint"
           }
         ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "php /home/andres/www/personal/sessioneer/host-agent/hooks/pre_compact.php",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "SessionEnd": [
@@ -507,6 +517,16 @@
           {
             "type": "command",
             "command": "$HOME/.claude/hooks/dibs-block.py checkpoint"
+          }
+        ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "php /home/andres/www/personal/sessioneer/host-agent/hooks/session_end.php",
+            "timeout": 10
           }
         ]
       }
