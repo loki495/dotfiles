@@ -273,12 +273,13 @@ Do:
 2. At 80, stop adding direct children; choose/create a themed sub-parent labelled `parent`.
 3. Never exceed 100; split full containers and move children with `todo_revise(parentId)` to repair stuck parent links.
 
-## 1772@2 Rule: Archive the sessions you spawned before finishing
-When: Launching a session or worker, or ending a session or continuation with a final status.
+## 1772@4 Rule: Finish through your launcher and archive each worker as it finishes
+When: Launching a session or worker, receiving a child's done notice, or ending a session or continuation with a final status.
 Do:
 1. Record each session or worker you launch (name and conversation id) in the task checkpoint at launch.
-2. Before "Safe to archive this session." or "All planned work is done.", archive every session or worker you launched once it is idle and holds no claim (`sessioneer --kill <name or id>`, never `--force` on a working or blocked one). A session you replaced is archived by Sessioneer once it is linked (`--rotate`, `--replaces`, or the Claude continuation-link hook); kill it yourself only when no link exists. A spawned session still working makes the status Waiting on other work.
-3. Never archive another agent's session. Details in skill `session-flow`, "Clear what you spawned".
+2. When your work is done, complete or release your claims, close or hand off your step, then run `sessioneer --finish`. It checks your claims, step and plan's next owner, marks the plan stalled when nobody owns its next step, and tells your launcher, or archives you once idle when you have none. When it answers successor_needed, launch the next step's session first. To stay for reuse, run `sessioneer --finish --keep` instead of idling unnamed.
+3. When a worker reports done (an automatic "reports done" notice), verify it and archive it then (`sessioneer --reap`, or `--kill <name or id>`, never `--force` on a working or blocked one), not only at your own end. Before your own "Safe to archive this session." or "All planned work is done.", no session you launched may stay idle and unarchived unless it is kept for its next job. A session you replaced is archived by Sessioneer once linked (`--rotate`, `--replaces`, or the continuation-link hook); kill it yourself only when no link exists. A spawned session still working makes the status Waiting on other work.
+4. Never archive another agent's session, and never leave an open plan without a next owner: a live session, a scheduled wake, a NEXT: line naming Andres, or a stalled mark. Details in skill `session-flow`, "Clear what you spawned".
 
 ## 1853@3 Rule: Keep plans, notes and handoffs in Dibs, not as files
 When: Creating a plan, draft, checklist, review, handoff, notes or any scratch file.
