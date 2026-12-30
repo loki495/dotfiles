@@ -298,7 +298,8 @@ class DibsBlockHookTest(unittest.TestCase):
         self.assertIn('failed "claim 5"', out['reason'])
 
     def test_stop_gate_closes_claim_before_its_claim_check(self):
-        msg = f'Done.\n\n```dibs\nclaim 5\ndone 5 sha={self.sha} :: ok\n```\nAll planned work is done.'
+        msg = (f'## Result\nDone.\n\n## Status\nThis session: nothing left\nSafe to archive this session.\n\n'
+               f'```dibs\nclaim 5\ndone 5 sha={self.sha} :: ok\n```')
         claims = f'{sys.executable} {Path(self.tmp.name) / "stub.py"} {self.db} todo:agent:claims'
         p = subprocess.run([str(GATE)], input=json.dumps({'session_id': 'sess-1', 'cwd': str(self.repo),
                            'last_assistant_message': msg}), capture_output=True, text=True,
