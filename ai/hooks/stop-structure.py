@@ -11,7 +11,7 @@ import json
 import re
 import sys
 
-STATUS_RE = re.compile(r'^(Safe to archive this session\.|All planned work is done\.|'
+STATUS_RE = re.compile(r'^(Safe to archive this session\.|'
                        r'(Continue in this session|Continue in a different session|Waiting on Andres|Waiting on other work): \S.*)$')
 OPTIONAL = ['Unverified', 'Blocked by', 'Decisions for Andres', 'Waiting on', 'Links']
 KNOWN = {'Result', 'Status', *OPTIONAL}
@@ -62,6 +62,47 @@ def style_notes(lines):
     return notes
 
 
+def inventory(body):
+    problems, plans = [], []
+    if body and body[-1] == 'All planned work is done.':
+        problems.append('All planned work is done. is retired; use Safe to archive this session. and a Plan line')
+    status = body[-1] if body and STATUS_RE.fullmatch(body[-1]) else None
+    if not status:
+        problems.append('status phrase must be the last line')
+    items = body[:-1] if status or (body and body[-1] == 'All planned work is done.') else body
+    if items and items[0].startswith('Now:'):
+        if not re.fullmatch(r'Now: \S.*', items[0]):
+            problems.append('Now: needs nonempty text')
+        items = items[1:]
+    if not items or not items[0].startswith('This session:'):
+        problems.append('missing This session: inventory')
+    else:
+        value = items[0][len('This session:'):].strip()
+        if value != 'nothing left' and (not value or any(not re.fullmatch(r'.*\S.* \(owner: \S(?:.*\S)?\)', part.strip()) for part in value.split(';'))):
+            problems.append('This session: needs nothing left or semicolon-separated leftovers each ending (owner: name)')
+        items = items[1:]
+    seen = set()
+    for line in items:
+        closed = re.fullmatch(r'Plan ([1-9]\d*): closed', line)
+        opened = re.fullmatch(r'Plan ([1-9]\d*): (0|[1-9]\d*) open (step|steps):(?: (.*))?', line)
+        if closed:
+            plan = {'id': int(closed[1]), 'state': 'closed', 'count': 0, 'steps': []}
+        elif opened:
+            count = int(opened[2]); entries = opened[4].split(', ') if opened[4] else []
+            matches = [re.fullmatch(r'([1-9]\d*) \((?:owner|NEXT): \S(?:.*\S)?\)', e) for e in entries]
+            steps = [int(m[1]) for m in matches if m]
+            if len(steps) != len(entries) or len(steps) != count or len(set(steps)) != len(steps) or opened[3] != ('step' if count == 1 else 'steps'):
+                problems.append('invalid Plan step count, ids or owners')
+            plan = {'id': int(opened[1]), 'state': 'open', 'count': count, 'steps': steps}
+        else:
+            problems.append('invalid or misplaced status inventory line: ' + line)
+            continue
+        if plan['id'] in seen:
+            problems.append('duplicate Plan id')
+        seen.add(plan['id']); plans.append(plan)
+    return problems, status, plans
+
+
 def check_bypass(lines, asked_question):
     first = next((t.strip() for t, f in lines if t.strip()), '')
     if not first.startswith('Format: plain'):
@@ -76,14 +117,14 @@ def check_bypass(lines, asked_question):
         why.append(f'Format: plain allows at most {BYPASS_MAX_LINES} lines')
     if any(re.match(r'^## (Decisions for Andres|Blocked by)\s*$', t) for t, f in lines if not f):
         why.append('Format: plain cannot carry a decision or blocker section')
-    status = body[-1] if body and STATUS_RE.match(body[-1]) else None
-    if status is None:
-        why.append('Format: plain still needs the status phrase as its last line')
-    elif status.startswith('Waiting on Andres:'):
+    start = next((i for i, t in enumerate(body) if t.startswith(('Now:', 'This session:', 'Plan '))), len(body) - 1)
+    inv, status, plans = inventory(body[start:])
+    why.extend(inv)
+    if status and status.startswith('Waiting on Andres:'):
         why.append('Format: plain cannot wait on Andres')
     if any(QUESTION_RE.search(t) for t in body[1:-1 if status else None]):
         why.append('Format: plain cannot contain a question')
-    return {'accepted': not why, 'reason': reason}, (why, status)
+    return {'accepted': not why, 'reason': reason}, (why, status, plans)
 
 
 def check_sections(lines, asked_question):
@@ -105,15 +146,14 @@ def check_sections(lines, asked_question):
     if seen != sorted(seen):
         problems.append('optional sections out of order (Unverified, Blocked by, Decisions for Andres, Waiting on, Links)')
     status = None
+    plans = []
     for k, (n, i) in enumerate(heads):
         end = heads[k + 1][1] if k + 1 < len(heads) else len(lines)
         body = lines[i + 1:end]
         if n == 'Status':
             cand = prose(body)
-            if len(cand) == 1 and STATUS_RE.match(cand[0]):
-                status = cand[0]
-            else:
-                problems.append('## Status must hold exactly one status phrase and nothing else')
+            inv, status, plans = inventory(cand)
+            problems.extend(inv)
             if k + 1 < len(heads):
                 problems.append('## Status must be the last section')
         elif n in KNOWN and not any(t.strip() for t, _ in body):
@@ -122,11 +162,11 @@ def check_sections(lines, asked_question):
         problems.append('missing ## Status')
     if 'Decisions for Andres' in names and not asked_question:
         problems.append('## Decisions for Andres needs an AskUserQuestion call this turn')
-    return problems, status, set(names) == {'Result', 'Status'} and not problems
+    return problems, status, set(names) == {'Result', 'Status'} and not problems, plans
 
 
 def analyse(data):
-    empty = {'problems': [], 'notes': [], 'status': None, 'bypass': None, 'light': False}
+    empty = {'problems': [], 'notes': [], 'status': None, 'bypass': None, 'light': False, 'plans': []}
     message = data.get('message') if isinstance(data, dict) else None
     if not isinstance(message, str) or not message.strip():
         return empty
@@ -135,18 +175,18 @@ def analyse(data):
     bypass, verdict = check_bypass(lines, asked)
     if bypass is not None:
         problems = ['Rule 1226: ' + w for w in verdict[0]]
-        status, light = (verdict[1] if bypass['accepted'] else None), False
+        status, light, plans = verdict[1], False, verdict[2]
     else:
-        problems, status, light = check_sections(lines, asked)
+        problems, status, light, plans = check_sections(lines, asked)
         problems = ['Rule 1226: ' + p for p in problems]
     mode = data.get('mode') or 'log'
     if not data.get('tracked') or mode == 'off':
-        return {**empty, 'status': status, 'bypass': bypass, 'light': light}
+        return {**empty, 'status': status, 'bypass': bypass, 'light': light, 'plans': plans}
     notes = style_notes(lines)
     if mode == 'log':
         notes = [f'would block: {p}' for p in problems] + notes
         problems = []
-    return {'problems': problems, 'notes': notes, 'status': status, 'bypass': bypass, 'light': light}
+    return {'problems': problems, 'notes': notes, 'status': status, 'bypass': bypass, 'light': light, 'plans': plans}
 
 
 def main():
@@ -154,7 +194,7 @@ def main():
         data = json.loads(sys.stdin.read())
         result = analyse(data)
     except Exception:
-        result = {'problems': [], 'notes': [], 'status': None, 'bypass': None, 'light': False}
+        result = {'problems': [], 'notes': [], 'status': None, 'bypass': None, 'light': False, 'plans': []}
     print(json.dumps(result))
 
 

@@ -34,7 +34,7 @@ msg=$(jq -r '.last_assistant_message // empty' <<<"$input")
 active=$(jq -r '.stop_hook_active // false' <<<"$input")
 transcript=$(jq -r '.transcript_path // empty' <<<"$input")
 tail3=$(grep -v '^[[:space:]]*$' <<<"$msg" | tail -n 3)
-status=$(grep -oE 'Safe to archive this session\.|Continue in this session:|Continue in a different session:|Waiting on (Andres|other work):|All planned work is done\.' <<<"$tail3" | tail -n 1)
+status=$(grep -oE 'Safe to archive this session\.|Continue in this session:|Continue in a different session:|Waiting on (Andres|other work):' <<<"$tail3" | tail -n 1)
 off=false; [ "${DIBS_STOP_GATE:-}" = off ] && off=true
 checking=false; [ "$off" = false ] && [ "$active" != true ] && [ -n "$msg" ] && checking=true
 
@@ -60,7 +60,7 @@ log_line() { # file, jq args...
 }
 
 # Section format of a tracked session's reply; a bypass or note is logged, a problem blocks only in mode block.
-if [ "$checking" = true ] && [ -n "$session" ] && [ -n "${SESSIONEER_SELF:-}" ]; then
+if [ "$off" = false ] && [ -n "$msg" ] && [ -n "$session" ] && [ -n "${SESSIONEER_SELF:-}" ]; then
   mode=${STOP_GATE_FORMAT:-block}
   case "$mode" in block|log|off) ;; *) mode=log ;; esac
   asked=true; peer=false
@@ -71,7 +71,11 @@ if [ "$checking" = true ] && [ -n "$session" ] && [ -n "${SESSIONEER_SELF:-}" ];
   res=$(jq -n --arg message "$msg" --argjson peer "$peer" --argjson asked "$asked" --arg mode "$mode" \
     '{message: $message, tracked: true, peer: $peer, asked_question: $asked, mode: $mode}' | "$here/stop-structure.py" 2>/dev/null)
   if [ -n "$res" ] && jq -e . >/dev/null 2>&1 <<<"$res"; then
-    while IFS= read -r line; do [ -n "$line" ] && [[ $line != *AskUserQuestion* ]] && reasons+=("$line"); done < <(jq -r '.problems[]?' <<<"$res")
+    if [ "$active" != true ]; then
+      while IFS= read -r line; do [ -n "$line" ] && [[ $line != *AskUserQuestion* ]] && reasons+=("$line"); done < <(jq -r '.problems[]?' <<<"$res")
+    else
+      while IFS= read -r line; do [ -n "$line" ] && sysmsgs+=("$line"); done < <(jq -r '.problems[]?' <<<"$res")
+    fi
     [ -z "$status" ] && status=$(jq -r '.status // empty' <<<"$res")
     if [ "$mode" != off ]; then
       bypass=$(jq -c '.bypass // empty' <<<"$res")
@@ -86,7 +90,32 @@ if [ "$checking" = true ] && [ -n "$session" ] && [ -z "$status" ]; then
   reasons+=("Rule 1226: the reply has no valid status line. If waiting on the user, ask it with AskUserQuestion first. If you handed this session over, use Safe to archive. If your message included a dibs block or [complete ...] line, repeat those lines too.")
 fi
 if [ "$checking" = true ]; then
-  body=$(grep -v '^[[:space:]]*$' <<<"$msg" | grep -vE '^(## Status[[:space:]]*|Safe to archive this session\.|Continue in (this|a different) session:|Waiting on (Andres|other work):|All planned work is done\.)' | tail -n 1)
+  body=$(printf '%s' "$msg" | python3 -c '
+import re, sys
+lines = sys.stdin.read().splitlines()
+plain = bool(lines and lines[0].strip().startswith("Format: plain"))
+if plain and sys.argv[1] == "true":
+    # Only remove a complete trailing inventory, leaving earlier prose visible.
+    end = len(lines)
+    while end and not lines[end - 1].strip(): end -= 1
+    i = end - 2
+    while i >= 0 and re.fullmatch(r"Plan [1-9][0-9]*: .+", lines[i].strip()): i -= 1
+    if i >= 0 and lines[i].strip().startswith("This session:"):
+        if i and lines[i - 1].strip().startswith("Now:"): i -= 1
+        lines = lines[:i] + lines[end - 1:]
+else:
+    kept, in_status, fenced = [], False, False
+    for line in lines:
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+        elif not fenced and re.match(r"^## \S", line):
+            in_status = bool(re.fullmatch(r"## Status\s*", line))
+            if in_status: continue
+        if not in_status: kept.append(line)
+    lines = kept
+status = re.compile(r"^(Safe to archive this session\.|Continue in (this|a different) session:|Waiting on (Andres|other work):)")
+print(next((line for line in reversed(lines) if line.strip() and not status.match(line)), ""))
+' "$(jq -r '.bypass.accepted // false' <<<"${res:-null}" 2>/dev/null)")
   if [ "$status" = 'Waiting on Andres:' ] || grep -q '^## Decisions for Andres[[:space:]]*$' <<<"$msg" || [[ "$body" =~ \?[[:space:]*_\`\)\"]*$ ]]; then
     if [ -f "$transcript" ] && [ "$("$here/stop-gate-launch.py" --asked "$transcript" 2>/dev/null)" = none ]; then
       reasons+=("Rule 930: this reply waits on Andres or ends with a question, but the turn called no AskUserQuestion. Ask it with AskUserQuestion now: Decide, Context, Why and Risk lines, a (Recommended) option first, each option description starting Next:.")
@@ -102,6 +131,20 @@ if [ "$(jq -r '.decision // empty' <<<"$block" 2>/dev/null)" = block ]; then
 fi
 [ "$off" = true ] && emit
 [ -n "$session" ] || emit
+
+if [ -n "${SESSIONEER_SELF:-}" ] && [ "${mode:-off}" != off ] && [ -n "$res" ]; then
+  task=null
+  [[ ${SESSIONEER_TASK:-} =~ ^[1-9][0-9]*$ ]] && task=$SESSIONEER_TASK
+  plan_result=$(jq -cn --argjson plans "$(jq -c '.plans // []' <<<"$res")" --argjson task "$task" '{plans:$plans, task:$task}' | "$here/stop-plan-check.py" 2>/dev/null)
+  while IFS= read -r line; do [ -n "$line" ] && sysmsgs+=("$line"); done < <(jq -r '.notes[]?' <<<"$plan_result" 2>/dev/null)
+  if [ "$active" = true ]; then
+    while IFS= read -r line; do [ -n "$line" ] && sysmsgs+=("$line"); done < <(jq -r '.problems[]?' <<<"$plan_result" 2>/dev/null)
+  elif [ "$mode" = block ]; then
+    while IFS= read -r line; do [ -n "$line" ] && reasons+=("$line"); done < <(jq -r '.problems[]?' <<<"$plan_result" 2>/dev/null)
+  elif [ "$mode" = log ] && [ "$(jq '.problems | length' <<<"$plan_result" 2>/dev/null)" -gt 0 ]; then
+    log_line format-notes.jsonl --argjson n "$(jq -c '[.problems[] | "would block: " + .]' <<<"$plan_result")" '{time: $time, session: $session, notes: $n}'
+  fi
+fi
 
 offer=""
 if [ "$status" = 'Continue in a different session:' ] && [ "$active" != true ]; then
@@ -155,7 +198,7 @@ held=$(jq -r 'map("task \(.issueId)") | join(", ")' <<<"$out")
 # lookup (no tracked caller, host agent down) adds nothing so the gate never blocks on missing data.
 idle=""
 case "$status" in
-  'Safe to archive this session.'|'All planned work is done.')
+  'Safe to archive this session.')
     read -r -a scmd <<<"${SESSIONEER_SPAWNED_CMD:-sessioneer --spawned --json}"
     sout=$(timeout 8 "${scmd[@]}" 2>/dev/null) || sout=""
     idle=$(jq -r 'if .ok == true then [.sessions[]? | select(.status == "idle" and (.archived // false) != true) | .name] | join(", ") else "" end' <<<"$sout" 2>/dev/null) || idle="" ;;
@@ -187,7 +230,7 @@ if [ "${#parts[@]}" -gt 0 ]; then
   if [ "$status" = 'Continue in a different session:' ]; then
     [ "$count" -gt 0 ] && steps+=("write the handoff as a comment on the main claimed task and label that task handoff (session-handoff skill), give Andres its id, then release with todo_release")
   else
-    [ "$count" -gt 0 ] && steps+=("only if the final status is Safe to archive this session. or All planned work is done., output [complete <id> | sha=... tests=\"...\" | notes] or release with todo_release and a comment saying what is left")
+    [ "$count" -gt 0 ] && steps+=("only if the final status is Safe to archive this session., output [complete <id> | sha=... tests=\"...\" | notes] or release with todo_release and a comment saying what is left")
   fi
   [ -n "$idle" ] && steps+=("run sessioneer --reap to archive the idle claim-free ones, or archive them as the session-flow skill describes")
   reasons+=("This session $problem. Fix everything in one pass: $(IFS=';'; printf '%s' "${steps[*]}" | sed 's/;/; and /').")

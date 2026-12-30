@@ -174,9 +174,13 @@ review artifacts and future dates; do not replace an unanswered decision with a 
 per `session-flow`, "Questions"). Waiting on other work means this session must act after that
 dependency; a replacement that can continue cold without it instead permits Safe to archive.
 
-Safe to archive and All planned work is done mean the whole plan has no open unowned step; when the
-work belongs to a plan, add a `Done covers:` line above the status and read the plan's children
-first (`session-flow`, "Done with open plan steps"). Before either, complete/release claims, update
+Safe to archive this session describes only this session; plan completion belongs on its Plan line.
+Every tracked final status has `This session: nothing left` or semicolon-separated leftovers each
+with `(owner: <who>)`. Follow it with `Plan <id>: closed` or `Plan <id>: N open steps:` listing
+every open direct child with `(owner: <who>)` or `(NEXT: <actor and action>)` whenever work belongs
+to a plan. Read Dibs first; the gate checks state, count and ids at every stop. These lines replace
+`Done covers:`; `All planned work is done.` is retired (`session-flow`, "Done with open plan steps").
+Before archiving, complete/release claims, update
 records, clean test resources and archive the sessions this session spawned. Continue in a different session
 requires the `session-flow` ROTATE steps (ask unless quota continuation is already authorized,
 handoff, release, launch, archive). For unfinished

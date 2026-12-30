@@ -38,8 +38,8 @@ Follow skill `session-flow`, "Questions": collect every question that stops the 
 - **WARM_TIGHT / CHECKPOINT:** finish the current step, write the checkpoint, update the plan and records, and release claims. Start no large step.
 - **ROTATE:** file the handoff with skill `session-handoff` unless a plan step's work order already carries everything the receiver needs, then launch under "Launch and finish" with the receiver the decision names or your own choice from `session-flow` "Choose the receiver". Add `--dry-run` first when the prompt matters. Report the receiver's name, finish what is left here, and leave this session running: Sessioneer archives it as soon as it is idle and holds no claim.
 - **PARK:** file the handoff, release claims, and say when quota resets.
-- **WAIT:** the status line only; the claim may stay.
-- **DONE:** closer checks, clear what this session spawned, then the status line.
+- **WAIT:** the session and relevant plan lines from `session-flow`, then the status phrase; the claim may stay.
+- **DONE:** closer checks, clear what this session spawned, then `This session:`, relevant `Plan <id>:` lines and `Safe to archive this session.`
 
 ## 5. Offer path
 

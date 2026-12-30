@@ -38,10 +38,10 @@ themselves. Do not wait for an exhausted session to write its first useful check
 | CHECKPOINT | A step ends while running tight (`--intent step-end`), or before any leaving | Write the checkpoint, update the plan and records, release claims. |
 | PARK | Quota at `QUOTA_PARK` or account burn headroom below `BURN_PARK_MULTIPLIER`, and no other agent or profile has room | File the handoff, release, say when quota resets. Offer `sessioneer --schedule-reset AGENT[:PROFILE] --approve` with exactly one of `--wake TARGET`, `--handoff ID`, or `--plan ID` when parking for quota and a future reset is available; schedule only with approval. |
 | ROTATE | A trigger fired (context at `CTX_ROTATE`, cold cache with big context, quota) and another agent or profile has room | File the handoff and launch the receiver; Sessioneer archives this session as soon as it is idle and holds no claim. |
-| WAIT | Waiting on Andres or another session (`--intent wait`), or the session is blocked | Status line only; the claim may stay. When the wait is on other sessions, run `sessioneer --waiting-on NAMES` (tracked session names, never conversation ids) (comma separated session names) so the dashboard shows it; `sessioneer --waiting-on none` when you resume. |
+| WAIT | Waiting on Andres or another session (`--intent wait`), or the session is blocked | Session and relevant plan lines, then the status phrase; the claim may stay. When the wait is on other sessions, run `sessioneer --waiting-on NAMES` (tracked session names, never conversation ids) (comma separated session names) so the dashboard shows it; `sessioneer --waiting-on none` when you resume. |
 | WAIT on a session | The wait is on another session (a worker, receiver or peer) | Never wait silently. (1) Send it a `--send` asking it to message you when it finishes, parks or blocks. (2) Pick your own recheck time from when the other session is expected to finish (its own estimate, its task size, or the quota reset time), and schedule it with `schedule_wake` (`schedule_reset` when the wait is on a quota reset). The recheck runs `sessioneer --list`/`--show` on it and answers a blocked prompt only by relaying it to Andres. Each recheck that finds the wait still open schedules the next one. Do not use `CronCreate`: it dies with the process. (3) A peer `--wake` cannot target your own session. Waiting on a blocked or dead session counts as stuck: tell Andres. |
-| DONE | The plan or request is finished (`--intent done`): no step of its plan is open and unowned | Closer checks, clear spawned sessions, then "Safe to archive" or "All planned work is done". |
-| DONE_PLAN_OPEN | This session's step or scope is finished but its plan still has an open step with no live claim | Still DONE: an open, unclaimed plan step counts as owned. Follow "Done with open plan steps" below; no receiver launch is required. |
+| DONE | This session's work is finished (`--intent done`) and every leftover has an owner | Closer checks, clear spawned sessions, then the session and plan lines below, ending "Safe to archive this session." |
+| DONE_PLAN_OPEN | This session's scope is finished but its plan still has open steps | Still DONE when each step has an owner or NEXT action. Follow "Done with open plan steps" below; no receiver launch is required. |
 | UNKNOWN | No facts could be read | Measure by hand (Inputs) and decide from those. |
 
 Output of a decision: state, why, trigger, the receiver's agent and profile, the reset time, the
@@ -285,14 +285,24 @@ is idle and claim-free, never with `--force`, never another agent's session.
 
 ## Done with open plan steps
 
-"All planned work is done" and "Safe to archive" describe the whole plan, not only this session's
-step. Before either, read the plan's children (`todo_show` on the plan). A child counts as owned
-when it is closed, holds a live claim, is blocked with a named owner, or is recorded as an open plan
-step. Plans, not sessions, are the unit of work (rule 728): a session may end once every step it
-worked on is owned. Work that no plan step or claim owns is leftover work.
+"Safe to archive this session." describes this session only. State plan completion separately;
+"All planned work is done." is retired as a status phrase. Before every final reply, read the
+plan's children (`todo_show` on the plan) when the work belongs to a plan. A session may end once
+every step it worked on is closed or has a recorded owner. An open plan step can own a session
+leftover without a live claim, but its next actor must be named.
 
-1. State what done covers on a `Done covers: <this session's step or scope | whole plan <id>>` line
-   directly above the status line whenever the work belongs to a plan.
+1. Every tracked final reply puts `This session: nothing left` or
+   `This session: <leftover> (owner: <who>); <leftover> (owner: <who>)` before its status phrase.
+   Each leftover needs its own owner: a plan step, live claim or named person. Then put one line
+   per relevant plan: `Plan <id>: closed` or
+   `Plan <id>: N open steps: <step id> (owner: <who>), <step id> (NEXT: <actor and action>)`.
+   List every open direct child exactly once, including blocked steps. An open plan with no open
+   children says `Plan <id>: 0 open steps:`. Omit Plan lines only when the work belongs to no plan.
+   An optional `Now: <activity>` precedes `This session:`; the status phrase stays last, inside
+   `## Status`. These lines replace `Done covers:` and also apply to `Format: plain` replies.
+   The stop gate checks plan state, open count and ids against Dibs at every stop; an unavailable
+   Dibs check warns and allows, so verify manually when possible. Owner text is required but is
+   not verified against Dibs.
 2. With leftover work and a live manager, the worker's result block names the open steps and the
    worker is not archived until the manager takes them (see `orchestrator-worker`, "Manager role").
 3. Open, unclaimed plan steps need no receiver: name them in the closing comment and keep the plan's
@@ -304,7 +314,7 @@ worked on is owned. Work that no plan step or claim owns is leftover work.
 
 ## Clear what you spawned
 
-Before "Safe to archive this session." or "All planned work is done.", archive every session or worker
+Before "Safe to archive this session.", archive every session or worker
 this session launched: idle, claim-free ones with `sessioneer --kill <name or conversation id>` (add
 `--agent <agent>`; no `--force` on a working or blocked one). Record each launch (name and
 conversation id) in the task checkpoint at launch, because `--list` does not yet show who spawned

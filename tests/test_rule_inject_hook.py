@@ -36,7 +36,7 @@ TRIGGERS = {'git-commit': [732, 737, 738], 'git-push': [734, 735, 730], 'git-his
             'db-cli': [929], 'test-file': [740], 'peer-prompt': [928], 'screenshot': [1310]}
 PRIVATE_TRIGGERS = {'live-check': [745]}
 STATUS_PHRASES = ('Safe to archive this session.', 'Continue in this session', 'Continue in a different session',
-                  'Waiting on Andres', 'Waiting on other work', 'All planned work is done.')
+                  'Waiting on Andres', 'Waiting on other work')
 KEYS = ('git-commit git-push git-history git-add-all test-run test-file php-tool live-check live-repo db-cli '
         'quota-check agent-launch session-launch peer-send peer-prompt dibs-create dibs-revise dibs-comment '
         'dibs-claim dibs-complete dibs-release screenshot schedule md-edit project-doc todo-note home-net '
@@ -196,6 +196,10 @@ class RuleInjectTest(HookBase):
         for header in ('## Unverified', '## Blocked by', '## Decisions for Andres', '## Waiting on', '## Links'):
             self.assertIn(header, ctx)
         self.assertLess(ctx.index('## Result'), ctx.index('## Status'))
+        self.assertIn('This session: nothing left', ctx)
+        self.assertIn('Plan', ctx)
+        self.assertIn('Format: plain', ctx)
+        self.assertNotIn('All planned work is done.', ctx)
 
     def test_untracked_session_keeps_the_status_line_only(self):
         ctx = self.prompt('hello')['additionalContext']
@@ -211,6 +215,7 @@ class RuleInjectTest(HookBase):
             self.assertIn('1226', ctx)
             self.assertLess(len(ctx), 600)
             self.assertNotIn('TEXT-928', ctx)
+            self.assertNotIn('All planned work is done.', ctx)
             for phrase in STATUS_PHRASES:
                 self.assertIn(phrase, ctx)
 

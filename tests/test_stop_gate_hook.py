@@ -15,7 +15,7 @@ from test_dibs_block_hook import STUB as DIBS_STUB  # noqa: E402
 HOOK = Path(__file__).resolve().parents[1] / 'ai' / 'hooks' / 'stop-gate.sh'
 BLOCK = Path(__file__).resolve().parents[1] / 'ai' / 'hooks' / 'dibs-block.py'
 SAFE = 'Safe to archive this session.'
-DONE = 'All planned work is done.'
+LEGACY_DONE = 'All planned work is done.'
 SAME = 'Continue in this session: finishing the tests.'
 OTHER = 'Continue in a different session: the infra half.'
 ANDRES = 'Waiting on Andres: a decision.'
@@ -41,6 +41,7 @@ class StopGateTest(unittest.TestCase):
         # never the real Dibs: the dibs-block stop step run by the gate talks to this stub
         self.safe_env = {'DIBS_CLI': f'{sys.executable} {t / "dibs-stub.py"} {self.db}', 'DIBS_BLOCK_STATE_DIR': str(t / 'bstate'),
                          'DIBS_ATLAS_HINTS': str(t / 'hints.jsonl'), 'DIBS_ATLAS_SYNC': 'off', 'DIBS_AGENT_PID': str(os.getpid()),
+                         'DIBS_SHOW_CMD': 'false', 'SESSIONEER_TASK': '',
                          'SESSIONEER_SELF': 'tester', 'STOP_GATE_FORMAT': 'log', 'SESSIONEER_SPAWNED_CMD': 'echo {"ok":false}'}
 
     def dbs(self):
@@ -50,6 +51,13 @@ class StopGateTest(unittest.TestCase):
         return [c for c in self.dbs()['log'] if c[0] == cmd]
 
     def run_hook(self, stub_body, session='sess-1', env=None, extra=None):
+        extra = dict(extra or {})
+        msg = extra.get('last_assistant_message')
+        if isinstance(msg, str) and 'This session:' not in msg:
+            msg = msg.replace('## Status\n', '## Status\nThis session: nothing left\n')
+            if msg.startswith('Format: plain') and SAFE in msg:
+                msg = msg.replace(SAFE, 'This session: nothing left\n' + SAFE)
+            extra['last_assistant_message'] = msg
         stub = Path(self.tmp.name) / 'claims'
         stub.write_text('#!/usr/bin/env bash\n' + stub_body + '\n')
         stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
@@ -84,7 +92,7 @@ class StopGateTest(unittest.TestCase):
 
     def test_allows_each_status_line(self):
         for line in ('Safe to archive this session.', 'Continue in this session: x.',
-                     'Continue in a different session: y.', 'Waiting on Andres: a decision.', 'Waiting on other work: job 8.', 'All planned work is done.'):
+                     'Continue in a different session: y.', 'Waiting on Andres: a decision.', 'Waiting on other work: job 8.'):
             proc = self.run_hook('echo "[]"', extra={'last_assistant_message': 'Report.\n' + line})
             self.assertEqual(proc.stdout.strip(), '', line)
 
@@ -97,14 +105,14 @@ class StopGateTest(unittest.TestCase):
             self.assertEqual(self.status_run(msg).stdout.strip(), '', repr(msg))
 
     def test_phrase_earlier_than_the_last_three_nonempty_lines_blocks_with_1226(self):
-        ph = 'All planned work is done.'
+        ph = SAFE
         for msg in (f'{ph}\nb\nc\nd', f'{ph}\n\nb\n\nc\nd\n\n', f'I said "{ph}" earlier.\nb\nc\nd'):
             out = json.loads(self.status_run(msg).stdout)
             self.assertEqual(out['decision'], 'block', repr(msg))
             self.assertIn('1226', out['reason'])
 
     def test_misplaced_phrase_is_not_blocked_when_stop_hook_active(self):
-        proc = self.status_run('All planned work is done.\nb\nc\nd', stop_hook_active=True)
+        proc = self.status_run(f'{SAFE}\nb\nc\nd', stop_hook_active=True)
         self.assertEqual(proc.stdout.strip(), '')
 
     def test_absent_message_is_not_blocked(self):
@@ -148,7 +156,7 @@ class StopGateTest(unittest.TestCase):
 
     def test_complete_line_in_the_message_is_applied_by_the_gate(self):
         self.claim_five_via_block()
-        msg = f'Report.\n[complete 5 | sha={self.sha[:9]} tests="none: no code" docs="none: no docs" | Fixed it]\n{DONE}'
+        msg = f'Report.\n[complete 5 | sha={self.sha[:9]} tests="none: no code" docs="none: no docs" | Fixed it]\n{SAFE}'
         proc = self.run_hook(self.dibs_claims_stub(), extra={'last_assistant_message': msg})
         out = json.loads(proc.stdout)
         self.assertNotIn('decision', out)
@@ -157,7 +165,7 @@ class StopGateTest(unittest.TestCase):
 
     def test_complete_line_refusal_blocks_once_and_not_when_stop_hook_active(self):
         self.claim_five_via_block()
-        msg = f'Report.\n[complete 5 | sha=deadbeef1 | Fixed it]\n{DONE}'
+        msg = f'Report.\n[complete 5 | sha=deadbeef1 | Fixed it]\n{SAFE}'
         out = json.loads(self.run_hook(self.dibs_claims_stub(), extra={'last_assistant_message': msg}).stdout)
         self.assertEqual(out['decision'], 'block')
         self.assertIn('does not exist', out['reason'])
@@ -171,7 +179,7 @@ class StopGateTest(unittest.TestCase):
         self.assertIn('not claimed by this session', out['reason'])
 
     def test_status_cases_with_no_claim_all_allow(self):
-        for line in (SAFE, DONE, SAME, OTHER, ANDRES, WORK):
+        for line in (SAFE, SAME, OTHER, ANDRES, WORK):
             with self.subTest(line=line):
                 self.assertEqual(self.status_run(f'Report.\n{line}').stdout.strip(), '')
 
@@ -206,8 +214,8 @@ class StopGateTest(unittest.TestCase):
         self.assertIn('5', self.dbs()['claims'])
         self.assertEqual(len(self.calls('heartbeat')) - before, 1)
 
-    def test_safe_or_all_done_with_a_claim_open_blocks_asking_for_complete_or_release(self):
-        for line in (SAFE, DONE):
+    def test_safe_with_a_claim_open_blocks_asking_for_complete_or_release(self):
+        for line in (SAFE,):
             with self.subTest(line=line):
                 out = json.loads(self.held_run(line).stdout)
                 self.assertEqual(out['decision'], 'block')
@@ -237,7 +245,7 @@ class StopGateTest(unittest.TestCase):
                              extra={'last_assistant_message': f'R.\n{line}', **extra})
 
     def test_completion_status_with_an_idle_spawn_blocks_naming_it(self):
-        for line in (SAFE, DONE):
+        for line in (SAFE,):
             with self.subTest(line=line):
                 out = json.loads(self.spawned_run(line, [{'name': 'kid', 'status': 'idle'}]).stdout)
                 self.assertEqual(out['decision'], 'block')
@@ -275,7 +283,7 @@ class StopGateTest(unittest.TestCase):
         self.assertIn('--held-by=sess-1', args.read_text())
 
     def test_stop_hook_active_with_the_claim_still_open_allows_with_a_warning(self):
-        for line in (SAFE, DONE, OTHER):
+        for line in (SAFE, OTHER):
             with self.subTest(line=line):
                 out = json.loads(self.held_run(line, stop_hook_active=True).stdout)
                 self.assertNotIn('decision', out)
@@ -293,7 +301,7 @@ class StopGateTest(unittest.TestCase):
     def test_the_last_status_phrase_in_the_last_three_lines_decides(self):
         out = self.held_run(f'{SAFE}\n{SAME}')
         self.assertNotIn('decision', json.loads(out.stdout) if out.stdout.strip() else {})
-        out = json.loads(self.held_run(f'{SAME}\n{DONE}').stdout)
+        out = json.loads(self.held_run(f'{SAME}\n{SAFE}').stdout)
         self.assertEqual(out['decision'], 'block')
         out = json.loads(self.held_run(f'{ANDRES}\n{OTHER}').stdout)
         self.assertEqual(out['decision'], 'block')
@@ -431,7 +439,7 @@ class LaunchOfferTest(unittest.TestCase):
         self.assertEqual(self.stop([prompt()], stop_hook_active=True), {})
 
     def test_other_statuses_need_no_offer(self):
-        for status in (SAFE, DONE, SAME, WORK):
+        for status in (SAFE, SAME, WORK):
             self.assertEqual(self.stop([prompt()], status=status), {}, status)
         self.assertEqual(self.stop([prompt(), *ASKED], status=ANDRES), {})
 
@@ -475,11 +483,11 @@ class LessonPromptTest(unittest.TestCase):
         for part in ('Lesson check', 'todo_search', 'labels lesson, draft', 'trigger <key>', 'status line'):
             self.assertIn(part, out['reason'])
         self.assertEqual(self.stop(), {})
-        self.assertEqual(self.stop(DONE), {})
+        self.assertEqual(self.stop(SAFE), {})
         self.assertEqual(self.stop(session_id='sess-2')['decision'], 'block')
 
     def test_each_completion_status_asks_even_on_a_repeated_stop(self):
-        for n, status in enumerate((SAFE, DONE, OTHER)):
+        for n, status in enumerate((SAFE, OTHER)):
             out = self.stop(status, stop_hook_active=True, session_id=f's{n}')
             self.assertIn('Lesson check', out.get('reason', ''), status)
 
@@ -564,6 +572,41 @@ class PlainQuestionTest(unittest.TestCase):
                         'Found "what?" in the log.\n' + SAME):
             self.assertFalse(self.blocked([prompt(), *bash('git status')], message), message)
 
+    def structured_stop(self, message, asked=False):
+        path = Path(self.tmp.name) / 'question-transcript.jsonl'
+        entries = [prompt(), *(ASKED if asked else bash('git status'))]
+        path.write_text(''.join(json.dumps(entry) + '\n' for entry in entries))
+        proc = self.run_hook('echo "[]"', env={'STOP_GATE_FORMAT': 'block', 'DIBS_LESSON_PROMPT': 'off'},
+                             extra={'last_assistant_message': message, 'transcript_path': str(path)})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return json.loads(proc.stdout) if proc.stdout.strip() else {}
+
+    def test_inventory_like_result_questions_need_a_question_tool_call(self):
+        for body in ('Plan 20: should I proceed?', 'Now: should I proceed?',
+                     'This session: should I proceed?', 'Should I proceed?'):
+            with self.subTest(body=body):
+                msg = (f'## Result\n{body}\n\n## Status\nNow: waiting\n'
+                       f'This session: nothing left\n{SAFE}')
+                out = self.structured_stop(msg)
+                self.assertEqual(out.get('decision'), 'block')
+                self.assertIn('rule 930', out['reason'].lower())
+                self.assertIn('AskUserQuestion', out['reason'])
+                self.assertNotIn('decision', self.structured_stop(msg, asked=True))
+
+    def test_trailing_inventory_is_not_a_result_question(self):
+        msg = (f'## Result\nFinished.\n\n## Status\nNow: checking why?\n'
+               f'This session: review (owner: Who?)\n{SAFE}')
+        self.assertNotIn('decision', self.structured_stop(msg))
+
+    def test_plain_bypass_does_not_ignore_inventory_like_body_questions(self):
+        for body in ('Plan 20: should I proceed?', 'Now: should I proceed?',
+                     'This session: should I proceed?', 'Should I proceed?'):
+            with self.subTest(body=body):
+                msg = f'Format: plain (short)\n{body}\nThis session: nothing left\n{SAFE}'
+                out = self.structured_stop(msg, asked=True)
+                self.assertEqual(out.get('decision'), 'block')
+                self.assertIn('question', out['reason'].lower())
+
     def test_missing_or_unreadable_transcript_allows(self):
         proc = self.run_hook('echo "[]"', env={'DIBS_LESSON_PROMPT': 'off'}, extra={'last_assistant_message': ANDRES})
         self.assertEqual(proc.stdout.strip(), '')
@@ -605,7 +648,7 @@ class CombinedFormatTest(unittest.TestCase):
     def assert_claim_line_conditional(self, reason):
         line = next(l for l in reason.splitlines() if 'task 7' in l)
         self.assertIn('Safe to archive', line)
-        self.assertIn('All planned work is done', line)
+        self.assertNotIn('All planned work is done', line)
         self.assertNotIn('repeating any dibs block', reason)
         self.assertIn('verbatim', reason)
 
@@ -643,7 +686,9 @@ class CombinedFormatTest(unittest.TestCase):
         self.assertEqual(self.stop(BAD_HEADING, env={'SESSIONEER_SELF': ''}), {})
 
     def test_stop_hook_active_limits_to_one_retry(self):
-        self.assertEqual(self.stop(BAD_HEADING, stop_hook_active=True), {})
+        out = self.stop(BAD_HEADING, stop_hook_active=True)
+        self.assertNotIn('decision', out)
+        self.assertIn('unknown heading', out['systemMessage'].lower())
 
     def test_decisions_section_blocks_without_a_question_and_allows_with_one(self):
         for mode in ('block', 'log'):
@@ -693,8 +738,8 @@ class CombinedFormatTest(unittest.TestCase):
         msg = f'## Result\nDone.\n\n## Summary\nShould I go on?\n\n## Status\n{OTHER}'
         out = self.stop(msg)
         self.assertEqual(out['decision'], 'block')
-        for word in ('unknown heading', 'Rule 930', 'sessioneer --rotate'):
-            self.assertIn(word, out['reason'] if word != 'unknown heading' else out['reason'].lower())
+        for word in ('unknown heading', 'rule 930', 'sessioneer --rotate'):
+            self.assertIn(word, out['reason'].lower())
         self.assert_full_reply_instruction(out['reason'])
 
     def test_structure_held_claim_and_idle_spawn_give_one_block(self):
@@ -738,7 +783,7 @@ class CombinedFormatTest(unittest.TestCase):
         for entry in lines:
             self.assertEqual(set(entry), {'time', 'session', 'lines', 'reason', 'accepted'})
             self.assertEqual((entry['session'], entry['reason'], entry['accepted']), ('sess-1', 'one line answer', True))
-            self.assertEqual(entry['lines'], 3)
+            self.assertEqual(entry['lines'], 4)
 
     def test_refused_bypass_blocks_in_block_mode_and_is_logged(self):
         long = 'Format: plain (big)\n' + '\n'.join(f'line {i}' for i in range(12)) + f'\n{SAFE}'
@@ -814,7 +859,7 @@ class CommitCheckpointTest(unittest.TestCase):
         return {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': text}]}}
 
     def stop(self, entries, status=SAME, message=None, claims=HELD5, env=None, ask=True, **extra):
-        self.claim_check_may_block = claims != NO_CLAIM and status in (OTHER, SAFE, DONE) and not extra.get('stop_hook_active')
+        self.claim_check_may_block = claims != NO_CLAIM and status in (OTHER, SAFE, SAFE) and not extra.get('stop_hook_active')
         path = Path(self.tmp.name) / 'transcript.jsonl'
         tail = self.tool('AskUserQuestion', questions=[]) if ask else []
         path.write_text(''.join(json.dumps(e, separators=(',', ':')) + '\n' for e in [*entries, *tail]))
@@ -847,8 +892,8 @@ class CommitCheckpointTest(unittest.TestCase):
             with self.subTest(status=status):
                 self.assert_checkpoint_block(self.stop([prompt(), *self.commit()], status=status), status)
 
-    def test_done_statuses_are_not_checked(self):
-        for status in (SAFE, DONE):
+    def test_safe_status_is_not_checked(self):
+        for status in (SAFE,):
             with self.subTest(status=status):
                 self.assert_allowed(self.stop([prompt(), *self.commit()], status=status), status)
 
@@ -1033,6 +1078,140 @@ class CommitCheckpointTest(unittest.TestCase):
         out = self.stop([prompt(), *self.commit()], status=OTHER, claims='echo \'[{"issueId":7}]\'')
         self.assert_checkpoint_block(out)
         self.assertIn('task 7', out['reason'])
+
+
+class PlanValidationTest(unittest.TestCase):
+    setUp = StopGateTest.setUp
+    run_hook = StopGateTest.run_hook
+
+    def stop(self, lines, records=None, task='21', mode='block', active=False, command=None, env=None):
+        path = Path(self.tmp.name) / 'shows.json'
+        path.write_text(json.dumps(records or {}))
+        stub = Path(self.tmp.name) / 'show.py'
+        stub.write_text('import json, sys\nrecords = json.load(open(sys.argv[1]))\n'
+                        'print(json.dumps(records[sys.argv[2]]))\n')
+        show = command or f'{sys.executable} {stub} {path}'
+        msg = f'## Result\nDone.\n\n## Status\n{lines}\n{SAFE}'
+        proc = self.run_hook('echo "[]"', env={'DIBS_SHOW_CMD': show, 'SESSIONEER_TASK': task,
+                                              'STOP_GATE_FORMAT': mode, 'DIBS_LESSON_PROMPT': 'off', **(env or {})},
+                             extra={'last_assistant_message': msg, 'stop_hook_active': active})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return json.loads(proc.stdout) if proc.stdout.strip() else {}
+
+    RECORDS = {
+        '21': {'id': 21, 'state': 'OPEN', 'parentId': 20, 'parent': {'id': 20}, 'children': [], 'labels': []},
+        '20': {'id': 20, 'state': 'OPEN', 'parentId': None, 'parent': None,
+               'children': [{'id': 21, 'state': 'OPEN'}, {'id': 22, 'state': 'CLOSED'},
+                            {'id': 23, 'state': 'OPEN'}], 'labels': ['plan']},
+    }
+    VALID = 'This session: nothing left\nPlan 20: 2 open steps: 21 (owner: Ana), 23 (NEXT: test)'
+
+    def test_bound_parent_and_open_children_match(self):
+        self.assertNotIn('decision', self.stop(self.VALID, self.RECORDS))
+
+    def test_missing_wrong_and_stale_plan_blocks(self):
+        for lines in ('This session: nothing left',
+                      'This session: nothing left\nPlan 30: closed',
+                      'This session: nothing left\nPlan 20: closed',
+                      'This session: nothing left\nPlan 20: 1 open step: 21 (owner: Ana)',
+                      'This session: nothing left\nPlan 20: 2 open steps: 21 (owner: Ana), 22 (owner: Bo)'):
+            with self.subTest(lines=lines):
+                self.assertEqual(self.stop(lines, self.RECORDS).get('decision'), 'block')
+
+    def test_bound_plan_itself_requires_its_line(self):
+        self.assertEqual(self.stop('This session: nothing left', self.RECORDS, task='20').get('decision'), 'block')
+        self.assertNotIn('decision', self.stop(self.VALID, self.RECORDS, task='20'))
+
+    def test_closed_bound_plan_with_children_still_requires_its_line(self):
+        records = dict(self.RECORDS)
+        records['20'] = {**records['20'], 'state': 'CLOSED',
+                         'children': [{'id': 21, 'state': 'CLOSED'}]}
+        self.assertEqual(self.stop('This session: nothing left', records, task='20').get('decision'), 'block')
+        self.assertNotIn('decision', self.stop('This session: nothing left\nPlan 20: closed', records, task='20'))
+
+    def test_mismatch_diagnostic_names_actual_open_children(self):
+        lines = 'This session: nothing left\nPlan 20: 1 open step: 21 (owner: Ana)'
+        reason = self.stop(lines, self.RECORDS)['reason']
+        self.assertIn('23', reason)
+
+    def test_withheld_dibs_record_warns_as_unavailable(self):
+        records = {**self.RECORDS, '20': {'id': 20, 'withheld': True}}
+        out = self.stop(self.VALID, records)
+        self.assertNotIn('decision', out)
+        self.assertTrue(out.get('systemMessage'))
+
+    def test_unbound_task_needs_no_plan(self):
+        records = {'21': {'id': 21, 'state': 'OPEN', 'parentId': None, 'parent': None,
+                          'children': [], 'labels': []}}
+        self.assertNotIn('decision', self.stop('This session: nothing left', records))
+
+    def test_nested_bound_plan_requires_itself_and_its_open_parent(self):
+        records = {
+            '21': {'id': 21, 'state': 'OPEN', 'parentId': 20, 'parent': {'id': 20},
+                   'children': [{'id': 22, 'state': 'OPEN'}], 'labels': ['plan']},
+            '20': {'id': 20, 'state': 'OPEN', 'parentId': None, 'parent': None,
+                   'children': [{'id': 21, 'state': 'OPEN'}], 'labels': ['plan']},
+        }
+        own = 'This session: nothing left\nPlan 21: 1 open step: 22 (NEXT: test)'
+        self.assertEqual(self.stop(own, records).get('decision'), 'block')
+        both = own + '\nPlan 20: 1 open step: 21 (owner: Ana)'
+        self.assertNotIn('decision', self.stop(both, records))
+
+    def test_open_parent_without_plan_label_still_requires_its_line(self):
+        records = dict(self.RECORDS)
+        records['20'] = {**records['20'], 'labels': []}
+        self.assertEqual(self.stop('This session: nothing left', records).get('decision'), 'block')
+        self.assertNotIn('decision', self.stop(self.VALID, records))
+
+    def test_malformed_dibs_records_warn_without_treating_them_as_empty(self):
+        for parent in ({**self.RECORDS['20'], 'id': 999},
+                       {**self.RECORDS['20'], 'state': 'UNKNOWN'},
+                       {**self.RECORDS['20'], 'children': 'bad'},
+                       {**self.RECORDS['20'], 'children': [{'id': 21}]},
+                       {**self.RECORDS['20'], 'children': [{'id': 21, 'state': 'UNKNOWN'}]}):
+            with self.subTest(parent=parent):
+                records = {**self.RECORDS, '20': parent}
+                out = self.stop(self.VALID, records)
+                self.assertNotIn('decision', out)
+                self.assertTrue(out.get('systemMessage'))
+                malformed = self.stop('This session: unowned', records)
+                self.assertEqual(malformed.get('decision'), 'block')
+                malformed_plan = self.stop('This session: nothing left\nPlan 20: 1 open step: 21', records)
+                self.assertEqual(malformed_plan.get('decision'), 'block')
+
+    def test_every_stop_rechecks_current_plan(self):
+        self.assertNotIn('decision', self.stop(self.VALID, self.RECORDS))
+        changed = dict(self.RECORDS)
+        changed['20'] = {**changed['20'], 'children': [{'id': 21, 'state': 'CLOSED'},
+                                                       {'id': 23, 'state': 'OPEN'}]}
+        self.assertEqual(self.stop(self.VALID, changed).get('decision'), 'block')
+
+    def test_legacy_status_is_rejected_with_migration_hint(self):
+        msg = f'## Result\nDone.\n\n## Status\nThis session: nothing left\n{LEGACY_DONE}'
+        proc = self.run_hook('echo "[]"', env={'STOP_GATE_FORMAT': 'block', 'DIBS_LESSON_PROMPT': 'off'},
+                             extra={'last_assistant_message': msg})
+        out = json.loads(proc.stdout)
+        self.assertEqual(out.get('decision'), 'block')
+        self.assertIn('safe to archive', out['reason'].lower())
+
+    def test_dibs_failure_warns_but_structural_error_still_blocks(self):
+        out = self.stop(self.VALID, command='false')
+        self.assertNotIn('decision', out)
+        self.assertTrue(out.get('systemMessage'))
+        out = self.stop('This session: unowned', command='false')
+        self.assertEqual(out.get('decision'), 'block')
+        out = self.stop(self.VALID, command="echo invalid-json")
+        self.assertNotIn('decision', out)
+        self.assertTrue(out.get('systemMessage'))
+
+    def test_repeated_stop_warns_and_log_off_untracked_do_not_block(self):
+        missing = 'This session: nothing left'
+        out = self.stop(missing, self.RECORDS, active=True)
+        self.assertNotIn('decision', out)
+        self.assertTrue(out.get('systemMessage'))
+        for mode in ('log', 'off'):
+            self.assertNotIn('decision', self.stop(missing, self.RECORDS, mode=mode))
+        self.assertNotIn('decision', self.stop(missing, self.RECORDS, env={'SESSIONEER_SELF': ''}))
 
 
 if __name__ == '__main__':

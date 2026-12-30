@@ -245,10 +245,18 @@ parser/query failures. They refuse to run outside a disposable Docker container:
 ```bash
 docker build -t dotfiles-installer-tests - <<'EOF'
 FROM node:22
-RUN apt-get update -qq && apt-get install -y -qq fish
+RUN apt-get update -qq && apt-get install -y -qq fish jq
 EOF
 docker run --rm --network none -e DOTFILES_TEST_CONTAINER=1 \
   -v "$PWD:/repo:ro" dotfiles-installer-tests python3 /repo/tests/test_installers.py
+```
+
+The full Python suite includes these installer tests and also runs in that disposable container.
+The hook tests require `jq`:
+
+```bash
+docker run --rm --network none -e DOTFILES_TEST_CONTAINER=1 \
+  -v "$PWD:/repo:ro" -w /repo dotfiles-installer-tests python3 -m unittest discover -s tests
 ```
 
 The backup-tools test checks that `backup-tools/common-git` never commits on a remote site
@@ -659,6 +667,8 @@ All projects:
   block or `[complete ...]` line verbatim. The checks are:
   - a valid status line (rule 1226);
   - the section format, when `STOP_GATE_FORMAT=block` (below, default);
+  - session leftovers with an owner for each item, and plan state, open-step count and ids checked
+    against Dibs for every listed plan;
   - a refused `dibs` block line;
   - a plain-text question or `## Decisions for Andres` without `AskUserQuestion` in the turn (rule 930);
   - a `Continue in a different session:` status without a launch offer (below, default);
@@ -667,7 +677,7 @@ All projects:
   - the lesson check (below);
   - the checkpoint check (below).
 
-  Continue and Waiting statuses keep the claim and renew its lease. Archive and all-done statuses require a
+  Continue and Waiting statuses keep the claim and renew its lease. The archive status requires a
   completion or release; continuing in another session requires a handoff and release.
   A repeated stop (`stop_hook_active`) is not blocked by the reply, question, offer, claim or lesson
   checks; it gets a warning instead. Dibs outages warn and allow. `DIBS_STOP_GATE=off` skips all checks
@@ -677,14 +687,30 @@ All projects:
   **Section format:** `hooks/stop-structure.py` checks the reply of a Sessioneer-tracked session
   (`SESSIONEER_SELF` set) against rule 1226. The reply opens with `## Result`. The optional headings
   `## Unverified`, `## Blocked by`, `## Decisions for Andres`, `## Waiting on` and `## Links` must be
-  non-empty, unique and in that order. `## Status` comes last and holds exactly one status phrase.
+  non-empty, unique and in that order. `## Status` comes last. It holds an optional `Now: <activity>`,
+  then `This session: nothing left` or semicolon-separated leftovers each with `(owner: <who>)`,
+  followed by one line per relevant plan and exactly one status phrase as the last line. Plan lines
+  say `Plan <id>: closed` or `Plan <id>: N open steps: <id> (owner: <who>), <id> (NEXT: <actor and action>)`.
+  A plan with no open children uses `0 open steps:`; it is only closed when Dibs says CLOSED.
+  `All planned work is done.` is retired; use `Safe to archive this session.` and state plan
+  completion on its Plan line. These lines replace `Done covers:`.
   `## Decisions for Andres` needs an `AskUserQuestion` call in the turn. `STOP_GATE_FORMAT` sets the mode:
   `block` (default) blocks the reply with the problems, `log` writes each would-be block to
   `format-notes.jsonl` and blocks nothing, and `off` skips the check.
 
   **Bypass:** a reply whose first line is `Format: plain (<reason>)` skips the sections when it has at
   most 8 non-empty lines, no decision or blocker section, no question, and a final status phrase other
-  than `Waiting on Andres:`. Accepted and refused bypasses are logged to `format-bypass.jsonl`.
+  than `Waiting on Andres:`. The session and plan lines are still required and count toward the
+  eight-line limit. Accepted and refused bypasses are logged to `format-bypass.jsonl`.
+
+  **Plan check:** `hooks/stop-plan-check.py` reads each listed plan through `DIBS_SHOW_CMD`
+  (default `docker exec -u www-data dibs-app php artisan todo:agent:show`, with its id appended;
+  eight-second timeout per read). It compares state, count and the complete set of open direct
+  child ids. It also requires the relevant Plan line when `SESSIONEER_TASK` belongs to an open
+  parent plan or is itself a plan with children. Each step needs owner or NEXT text; that text is
+  not verified against Dibs. A missing or mismatched plan blocks in format block mode; log mode
+  records it and off skips it. A repeated stop warns instead of blocking. An unavailable or
+  unreadable Dibs response warns and allows that dependency check; local format errors still apply.
 
   **Style notes:** the helper notes, without blocking, a bare file path, session id or Dibs id, an
   exclamation mark, and filler words (`please`, `just`, `simply`, `quickly`, `easy`, `let's`). Notes go to
@@ -838,7 +864,7 @@ All projects:
   exports (`ai/rules.md`, `~/.dotfiles-private/ai/rules.private.md`, `RULE_FILES` overrides). Each rule
   goes in once per context lifetime by id and revision (delivered set under
   `$XDG_RUNTIME_DIR/dibs-rules/`, `RULE_STATE_DIR` overrides; one set per subagent), as context, never
-  a denial. Every prompt gets a rule-1226 reminder: in a Sessioneer-tracked session (`SESSIONEER_SELF` set) the compact section template (`## Result` first, non-empty optional sections, `## Status` with one of the six phrases, or `Format: plain`); otherwise the single status line with all six phrases. A
+  a denial. Every prompt gets a rule-1226 reminder: in a Sessioneer-tracked session (`SESSIONEER_SELF` set) the compact section template (`## Result` first, non-empty optional sections, `## Status` with session and plan lines before one of the five phrases, or `Format: plain`); otherwise the single status line with the five phrases. A
   `todo_create` or `todo_revise` call whose label names contain a hyphen gets a "Label names use
   spaces, not hyphens" warning on every such call. On each prompt the hook reads the quota
   (`$SESSIONEER_BIN --usage`, profile from `RULE_QUOTA_PROFILE`, else `CLAUDE_CONFIG_DIR` (`~/.claude-work` is `work`), else `personal`; cached 300 s) and, at
