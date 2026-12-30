@@ -12,12 +12,17 @@ import re
 import sys
 
 STATUS_RE = re.compile(r'^(Safe to archive this session\.|'
-                       r'(Continue in this session|Continue in a different session|Waiting on Andres|Waiting on other work): \S.*)$')
+                       r'(Continue in this session|Continue in a different session|Waiting on Andres(?: to (?:run|review|decide))?|Waiting on other work): \S.*)$')
 OPTIONAL = ['Unverified', 'Blocked by', 'Decisions for Andres', 'Waiting on', 'Links']
 KNOWN = {'Result', 'Status', *OPTIONAL}
 BYPASS_RE = re.compile(r'^Format: plain \((.+)\)\s*$')
 BYPASS_MAX_LINES = 8
 SIDE_RE = re.compile(r'^\[(complete|work)\b')
+# A sentence that names the runtime and says that is why nothing was asked.
+RUNTIME_RE = re.compile(r'\b(headless(?:ly)?|non[- ]?interactive(?:ly)?|unattended)\b', re.I)
+NO_ASK_RE = re.compile(r"\b(can(?:no|['’])t|can not|could(?: not|n['’]t)|unable to|no way to|not able to|nobody to|no one to|did(?: not|n['’]t)|without|instead of)\b[^.!?]{0,40}\b(ask(?:ing)?|prompt(?:ing)?|question(?:s)?|confirm(?:ing)?|answer(?:s)?)\b", re.I)
+NO_ASK_PROBLEM = ('being headless or non-interactive is not a reason to skip asking: every session Sessioneer launches can ask '
+                  'Andres with its question tool and block on the prompt, or hand the question to another session')
 QUESTION_RE = re.compile(r'\?[\s*_`)"]*$')
 HEADING_RE = re.compile(r'^## (\S.*?)\s*$')
 
@@ -60,6 +65,12 @@ def style_notes(lines):
     for word in sorted({m.group(0).lower() for m in FILLER_RE.finditer(text)}):
         notes.append(f"style: filler word '{word}'")
     return notes
+
+
+def no_ask_excuse(lines):
+    text = ' '.join(t.strip() for t, f in lines if not f and not t.lstrip().startswith('>'))
+    text = re.sub(r'`[^`]*`|"[^"]*"|“[^”]*”', ' ', text)
+    return any(RUNTIME_RE.search(s) and NO_ASK_RE.search(s) for s in re.split(r'(?<=[.!?])\s+', text))
 
 
 def inventory(body):
@@ -120,7 +131,7 @@ def check_bypass(lines, asked_question):
     start = next((i for i, t in enumerate(body) if t.startswith(('Now:', 'This session:', 'Plan '))), len(body) - 1)
     inv, status, plans = inventory(body[start:])
     why.extend(inv)
-    if status and status.startswith('Waiting on Andres:'):
+    if status and status.startswith('Waiting on Andres'):
         why.append('Format: plain cannot wait on Andres')
     if any(QUESTION_RE.search(t) for t in body[1:-1 if status else None]):
         why.append('Format: plain cannot contain a question')
@@ -179,6 +190,8 @@ def analyse(data):
     else:
         problems, status, light, plans = check_sections(lines, asked)
         problems = ['Rule 1226: ' + p for p in problems]
+    if not asked and no_ask_excuse(lines):
+        problems.append('Rule 930: ' + NO_ASK_PROBLEM)
     mode = data.get('mode') or 'log'
     if not data.get('tracked') or mode == 'off':
         return {**empty, 'status': status, 'bypass': bypass, 'light': light, 'plans': plans}

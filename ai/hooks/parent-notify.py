@@ -10,7 +10,7 @@ import re
 import subprocess
 import sys
 
-STATUS = re.compile(r'Safe to archive this session\.|Continue in this session:|Continue in a different session:|Waiting on (Andres|other work):|All planned work is done\.')
+STATUS = re.compile(r'Safe to archive this session\.|Continue in this session:|Continue in a different session:|Waiting on (Andres( to (run|review|decide))?|other work):|All planned work is done\.')
 
 
 def clean(text):

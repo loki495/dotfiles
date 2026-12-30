@@ -62,7 +62,8 @@ BASH = [  # (key, regex on the command)
     ("schedule", r"(^|[;&|])\s*(at|atq)(\s|$)|\bsleep\s+[1-9]\d{2,}"),
 ]
 REMINDER = ("Rule 1226: end your reply with one status line: Safe to archive this session. / Continue in this "
-            "session: ... / Continue in a different session: ... / Waiting on Andres: ... / Waiting on other "
+            "session: ... / Continue in a different session: ... / Waiting on Andres to run: ... / Waiting on Andres to review: ... / "
+            "Waiting on Andres to decide: ... / Waiting on other "
             "work: ...")
 TRACKED_REMINDER = ("Rule 1226: ## Result, then non-empty ## Unverified, ## Blocked by, ## Decisions for Andres, "
                     "## Waiting on, ## Links, then ## Status: This session: nothing left or owned leftovers, relevant Plan lines, and one fixed status line; or `Format: plain (reason)` with the same inventory.")

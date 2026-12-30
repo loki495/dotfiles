@@ -700,7 +700,7 @@ All projects:
 
   **Bypass:** a reply whose first line is `Format: plain (<reason>)` skips the sections when it has at
   most 8 non-empty lines, no decision or blocker section, no question, and a final status phrase other
-  than `Waiting on Andres:`. The session and plan lines are still required and count toward the
+  than a `Waiting on Andres to ...:` one. The session and plan lines are still required and count toward the
   eight-line limit. Accepted and refused bypasses are logged to `format-bypass.jsonl`.
 
   **Plan check:** `hooks/stop-plan-check.py` reads each listed plan through `DIBS_SHOW_CMD`
@@ -729,7 +729,7 @@ All projects:
   Sessioneer, and agy and opencode run no stop gate, so they follow rule 930's text.
 
   **Checkpoint check:** an unfinished status (`Continue in this session:`, `Continue in a different session:`,
-  `Waiting on Andres:`, `Waiting on other work:`) of a session holding a Dibs claim blocks once when its last
+  a `Waiting on Andres to run/review/decide:` line, `Waiting on other work:`) of a session holding a Dibs claim blocks once when its last
   successful history-making git call (commit, cherry-pick, revert, am, merge or rebase; git global options, `cd ... &&`
   and env/timeout prefixes allowed) has no Dibs checkpoint after it. A checkpoint is a successful `todo_comment`,
   `todo_release`, `todo_complete` or `todo_revise` MCP call or `todo:*` CLI call, or a `dibs` block with a `note`,
@@ -740,10 +740,15 @@ All projects:
   (small edits) is not asked. Overrides: a repeated stop (`stop_hook_active`) is not blocked again and gets a
   warning, and `DIBS_STOP_GATE=off` skips it. An unreadable transcript or an unreachable Dibs allows.
 
-  **Plain-text questions:** a reply that ends with `Waiting on Andres:`, or whose last paragraph ends in a
+  **Plain-text questions:** a reply that ends with `Waiting on Andres to decide:` (or the older `Waiting on Andres:`, still accepted), or whose last paragraph ends in a
   question mark, blocks once unless the current turn called `AskUserQuestion` (`stop-gate-launch.py --asked`
   reads the transcript; an unreadable or missing one allows, and a repeated stop is not blocked again). The
   block tells the agent to ask with the decision brief and then repeat its status line (rule 930).
+
+  **Headless is no excuse:** a tracked reply with a sentence that names the runtime (headless, non-interactive,
+  unattended) as why it did not ask, prompt or confirm blocks once, unless the turn called `AskUserQuestion`
+  (`no_ask_excuse` in `stop-structure.py`). Quoted text, code and blockquotes do not count. Every session Sessioneer
+  launches can ask and block on the prompt.
 
   **Lesson check:** the first completion status of a session (archive, all done, or continue in a
   different session) asks once whether an error, correction, blocked action or better way

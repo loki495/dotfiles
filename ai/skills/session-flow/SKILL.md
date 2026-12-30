@@ -59,6 +59,11 @@ tool (Claude: AskUserQuestion; in Sessioneer it appears as a prompt band), one d
 recommended option first. Never leave "waiting for you to pick" as plain text. Only an agent with no
 question tool uses a numbered list at the end of the reply.
 
+Every session Sessioneer launches, headless or tmux, can ask Andres and block on the prompt; it can also hand the
+question to another session. Being headless or non-interactive is never a reason to skip asking, and the stop gate
+rejects it. Only a subagent started with the Agent tool cannot ask: it returns its questions to the session that
+started it, which asks them.
+
 A proposal outside that authorization offers to launch it (recommended: launch now); on yes, release
 claims and run `sessioneer --rotate` ("Handoff and prompt"). Claude's stop gate blocks a "Continue in a
 different session" ending that has neither the question nor a launch.

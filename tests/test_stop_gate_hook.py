@@ -92,7 +92,8 @@ class StopGateTest(unittest.TestCase):
 
     def test_allows_each_status_line(self):
         for line in ('Safe to archive this session.', 'Continue in this session: x.',
-                     'Continue in a different session: y.', 'Waiting on Andres: a decision.', 'Waiting on other work: job 8.'):
+                     'Continue in a different session: y.', 'Waiting on Andres: a decision.', 'Waiting on Andres to run: x.',
+                     'Waiting on Andres to review: x.', 'Waiting on Andres to decide: x.', 'Waiting on other work: job 8.'):
             proc = self.run_hook('echo "[]"', extra={'last_assistant_message': 'Report.\n' + line})
             self.assertEqual(proc.stdout.strip(), '', line)
 
@@ -549,6 +550,33 @@ class PlainQuestionTest(unittest.TestCase):
 
     def test_blocks_waiting_on_andres_without_a_question(self):
         self.assertTrue(self.blocked([prompt(), *bash('git status')], ANDRES))
+
+    def test_waiting_to_decide_needs_a_question_and_run_or_review_does_not(self):
+        turn = [prompt(), *bash('git status')]
+        self.assertTrue(self.blocked(turn, 'Waiting on Andres to decide: the name.'))
+        self.assertFalse(self.blocked([prompt(), *ASKED], 'Waiting on Andres to decide: the name.'))
+        for status in ('Waiting on Andres to run: the migration.', 'Waiting on Andres to review: the diff.'):
+            self.assertNotIn('decision', self.stop(turn, status=status), status)
+
+    def test_a_module_in_the_session_directory_is_never_imported(self):
+        planted = Path(self.tmp.name) / 'planted'
+        planted.mkdir()
+        ran = Path(self.tmp.name) / 'ran'
+        for name in ('re', 'json'):
+            (planted / f'{name}.py').write_text(f'open({str(ran)!r}, "w").close()\n')
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(planted)
+        out = self.structured_stop(f'## Result\nApply it?\n\n## Status\n{SAFE}')
+        self.assertFalse(ran.exists(), 'the gate ran code from the directory it was started in')
+        self.assertIn('AskUserQuestion', out.get('reason', ''))
+
+    def test_headless_as_a_reason_not_to_ask_blocks_once_and_names_the_way_out(self):
+        msg = f'## Result\nThis session is headless, so I could not ask.\n\n## Status\n{SAFE}'
+        out = self.structured_stop(msg)
+        self.assertEqual(out.get('decision'), 'block')
+        self.assertIn('not a reason to skip asking', out['reason'])
+        self.assertNotIn('decision', self.structured_stop(msg, asked=True))
 
     def test_blocks_a_closing_question_even_with_another_status(self):
         for status in (SAFE, SAME):

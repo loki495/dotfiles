@@ -168,9 +168,11 @@ Every FINAL reply, including workers/orchestrators, ends with exactly one status
 1226. Parameterized statuses explain what/why, input needed, destination or wait dependency/time.
 Do not append the phrase to every progress commentary. The orchestrator relays worker verdicts.
 
-`Continue in this session`, `Waiting on Andres` and `Waiting on other work` may retain and renew
-claims while this same session will act again. Waiting on Andres also covers real-world actions,
-review artifacts and future dates; do not replace an unanswered decision with a Waiting line (ask it
+`Continue in this session`, the three `Waiting on Andres` phrases and `Waiting on other work` may retain and renew
+claims while this same session will act again. Name what he has to do: `Waiting on Andres to run:` (a command or a
+real-world action), `Waiting on Andres to review:` (a diff, a PR, a document) or `Waiting on Andres to decide:` (a
+decision, input or a date). With several, tag each line of `## Waiting on` with `run:`, `review:` or `decide:`, and use
+the first kind present in that order for the status. The older `Waiting on Andres:` still reads as decide. Do not replace an unanswered decision with a Waiting line (ask it
 per `session-flow`, "Questions"). Waiting on other work means this session must act after that
 dependency; a replacement that can continue cold without it instead permits Safe to archive.
 

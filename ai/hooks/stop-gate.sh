@@ -9,8 +9,10 @@
 # A repeated stop allows with a warning. DIBS_STOP_GATE=off skips the gate; Dibs outages warn and allow.
 # A session whose exact cwd is registered in STOP_GATE_SKIP_DIR (fresh, user-owned entry) is skipped entirely.
 # DIBS_CLAIMS_CMD overrides the command (tests); it receives --held-by=<session id> appended.
-# Questions: a reply that waits on Andres ("Waiting on Andres:" status, or a last paragraph ending in "?") blocks
-# once per turn unless the turn called AskUserQuestion (stop-gate-launch.py --asked; an unreadable transcript allows).
+# Questions: a reply that waits on Andres to decide (or the older "Waiting on Andres:", or a last paragraph ending in "?")
+# blocks once per turn unless the turn called AskUserQuestion (stop-gate-launch.py --asked; an unreadable transcript allows).
+# Waiting for him to run or review something is not a question. A tracked reply that gives being headless or
+# non-interactive as the reason for not asking blocks the same way (stop-structure.py, no_ask_excuse).
 # Launch offer: "Continue in a different session" blocks once unless this turn called AskUserQuestion or the
 # session already launched one with sessioneer (stop-gate-launch.py; an unreadable transcript allows).
 # Checkpoint: an unfinished status (Continue or Waiting) of a session holding a claim blocks once when the transcript's
@@ -34,7 +36,7 @@ msg=$(jq -r '.last_assistant_message // empty' <<<"$input")
 active=$(jq -r '.stop_hook_active // false' <<<"$input")
 transcript=$(jq -r '.transcript_path // empty' <<<"$input")
 tail3=$(grep -v '^[[:space:]]*$' <<<"$msg" | tail -n 3)
-status=$(grep -oE 'Safe to archive this session\.|Continue in this session:|Continue in a different session:|Waiting on (Andres|other work):' <<<"$tail3" | tail -n 1)
+status=$(grep -oE 'Safe to archive this session\.|Continue in this session:|Continue in a different session:|Waiting on (Andres( to (run|review|decide))?|other work):' <<<"$tail3" | tail -n 1)
 off=false; [ "${DIBS_STOP_GATE:-}" = off ] && off=true
 checking=false; [ "$off" = false ] && [ "$active" != true ] && [ -n "$msg" ] && checking=true
 
@@ -90,7 +92,7 @@ if [ "$checking" = true ] && [ -n "$session" ] && [ -z "$status" ]; then
   reasons+=("Rule 1226: the reply has no valid status line. If waiting on the user, ask it with AskUserQuestion first. If you handed this session over, use Safe to archive. If your message included a dibs block or [complete ...] line, repeat those lines too.")
 fi
 if [ "$checking" = true ]; then
-  body=$(printf '%s' "$msg" | python3 -c '
+  body=$(printf '%s' "$msg" | python3 -I -c '
 import re, sys
 lines = sys.stdin.read().splitlines()
 plain = bool(lines and lines[0].strip().startswith("Format: plain"))
@@ -113,10 +115,10 @@ else:
             if in_status: continue
         if not in_status: kept.append(line)
     lines = kept
-status = re.compile(r"^(Safe to archive this session\.|Continue in (this|a different) session:|Waiting on (Andres|other work):)")
+status = re.compile(r"^(Safe to archive this session\.|Continue in (this|a different) session:|Waiting on (Andres( to (run|review|decide))?|other work):)")
 print(next((line for line in reversed(lines) if line.strip() and not status.match(line)), ""))
 ' "$(jq -r '.bypass.accepted // false' <<<"${res:-null}" 2>/dev/null)")
-  if [ "$status" = 'Waiting on Andres:' ] || grep -q '^## Decisions for Andres[[:space:]]*$' <<<"$msg" || [[ "$body" =~ \?[[:space:]*_\`\)\"]*$ ]]; then
+  if [[ $status =~ ^Waiting\ on\ Andres(\ to\ decide)?:$ ]] || grep -q '^## Decisions for Andres[[:space:]]*$' <<<"$msg" || [[ "$body" =~ \?[[:space:]*_\`\)\"]*$ ]]; then
     if [ -f "$transcript" ] && [ "$("$here/stop-gate-launch.py" --asked "$transcript" 2>/dev/null)" = none ]; then
       reasons+=("Rule 930: this reply waits on Andres or ends with a question, but the turn called no AskUserQuestion. Ask it with AskUserQuestion now: Decide, Context, Why and Risk lines, a (Recommended) option first, each option description starting Next:.")
     fi
@@ -168,7 +170,7 @@ fetch_claims() {
 # Unfinished claimed work committed since the session's last Dibs checkpoint: ask for one, once (a repeated stop only
 # warns). Claim-free small edits are not asked, and a Dibs outage skips the check.
 case "$status" in
-  'Continue in this session:'|'Continue in a different session:'|'Waiting on Andres:'|'Waiting on other work:')
+  'Continue in this session:'|'Continue in a different session:'|'Waiting on Andres'*|'Waiting on other work:')
     if [ -n "$msg" ] && [ -f "$transcript" ] \
       && [ "$(printf '%s' "$msg" | "$here/stop-gate-launch.py" --checkpoint "$transcript" 2>/dev/null)" = missing ] \
       && fetch_claims && [ "$count" -gt 0 ]; then
@@ -181,7 +183,7 @@ case "$status" in
 esac
 
 case "$status" in
-  'Continue in this session:'|'Waiting on Andres:'|'Waiting on other work:') emit ;;
+  'Continue in this session:'|'Waiting on Andres'*|'Waiting on other work:') emit ;;
 esac
 
 if ! fetch_claims; then

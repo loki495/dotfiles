@@ -25,6 +25,7 @@ import unittest
 HOOK = Path(__file__).resolve().parents[1] / 'ai' / 'hooks' / 'parent-notify.py'
 LINES = ['Safe to archive this session.', 'Continue in this session: finishing the tests.',
          'Continue in a different session: the infra half.', 'Waiting on Andres: a decision.',
+         'Waiting on Andres to run: x.', 'Waiting on Andres to review: x.', 'Waiting on Andres to decide: x.',
          'Waiting on other work: job 8.', 'All planned work is done.']
 
 STUB = '''#!/usr/bin/env python3

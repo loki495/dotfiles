@@ -18,7 +18,8 @@ HELPER = Path(__file__).resolve().parents[1] / 'ai' / 'hooks' / 'stop-structure.
 SAFE = 'Safe to archive this session.'
 DONE = 'All planned work is done.'
 STATUSES = (SAFE, 'Continue in this session: finishing the tests.', 'Continue in a different session: the infra half.',
-            'Waiting on Andres: a decision.', 'Waiting on other work: job 8.')
+            'Waiting on Andres: a decision.', 'Waiting on Andres to run: the migration.', 'Waiting on Andres to review: the diff.',
+            'Waiting on Andres to decide: the name.', 'Waiting on other work: job 8.')
 
 LIGHT = f'## Result\nThe fix is in.\n\n## Status\n{SAFE}'
 FULL = ('## Result\nThe fix is in.\n\n## Unverified\nNot run against the live site.\n\n'
@@ -140,6 +141,39 @@ class FormTest(unittest.TestCase):
     def test_empty_message_gives_no_decision_to_block(self):
         proc = run('')
         self.assertEqual(proc.returncode, 0)
+
+
+class NoAskExcuseTest(unittest.TestCase):
+    EXCUSES = ("This session is headless, so I couldn't ask which branch to use.",
+               'I cannot ask Andres because this is a non-interactive session.',
+               'Running non-interactively, I picked the default without asking.',
+               'There is no one to answer in an unattended run.',
+               'I did not\nconfirm the name: headless mode.')
+    FINE = ('The headless browser test passes.', 'The headless launch did not start. I asked for the branch name.',
+            'Headless sessions can ask Andres and block on a prompt.', "I couldn't ask the API for more rows.",
+            '> This session is headless, so I could not ask.', 'The gate rejects "headless, so I could not ask" now.',
+            'The gate rejects `headless, cannot ask` now.')
+
+    def reply(self, text):
+        return f'## Result\n{text}\n\n## Status\n{SAFE}'
+
+    def test_the_runtime_as_a_reason_not_to_ask_is_a_problem(self):
+        for text in self.EXCUSES:
+            with self.subTest(text=text):
+                self.assertIn('not a reason to skip asking', joined(check(self.reply(text))['problems']))
+
+    def test_it_also_applies_to_a_plain_reply(self):
+        out = check(f'Format: plain (short)\n{self.EXCUSES[0]}\n{SAFE}')
+        self.assertIn('not a reason to skip asking', joined(out['problems']))
+
+    def test_other_uses_of_the_words_are_fine(self):
+        for text in self.FINE:
+            with self.subTest(text=text):
+                self.assertEqual(check(self.reply(text))['problems'], [])
+
+    def test_a_turn_that_asked_and_an_untracked_session_are_not_checked(self):
+        self.assertEqual(check(self.reply(self.EXCUSES[0]), asked_question=True)['problems'], [])
+        self.assertEqual(check(self.reply(self.EXCUSES[0]), tracked=False)['problems'], [])
 
 
 class FenceTest(unittest.TestCase):

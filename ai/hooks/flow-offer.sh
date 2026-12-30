@@ -12,7 +12,7 @@ line=${line%"${line##*[![:space:]]}"}
 case "$line" in
   'Safe to archive this session.'*|'All planned work is done.'*) intent=done ;;
   'Continue in this session:'*|'Continue in a different session:'*) intent=step-end ;;
-  'Waiting on Andres:'*|'Waiting on other work:'*) intent=wait ;;
+  'Waiting on Andres:'*|'Waiting on Andres to run:'*|'Waiting on Andres to review:'*|'Waiting on Andres to decide:'*|'Waiting on other work:'*) intent=wait ;;
   *) exit 0 ;;
 esac
 [ -n "${SESSIONEER_SELF:-}" ] || exit 0

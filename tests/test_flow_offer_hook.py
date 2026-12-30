@@ -23,6 +23,9 @@ CASES = [
     ('Continue in this session: finish the tests and commit.', 'step-end'),
     ('Continue in a different session: a receiver has room and this one is nearly out of quota.', 'step-end'),
     ('Waiting on Andres: which branch should the PR target?', 'wait'),
+    ('Waiting on Andres to run: the migration.', 'wait'),
+    ('Waiting on Andres to review: the diff.', 'wait'),
+    ('Waiting on Andres to decide: the name.', 'wait'),
     ('Waiting on other work: the runner is still going in the sibling session.', 'wait'),
 ]
 
