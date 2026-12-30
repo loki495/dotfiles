@@ -302,7 +302,7 @@ leftover without a live claim, but its next actor must be named.
    per relevant plan: `Plan <id>: closed` or
    `Plan <id>: N open steps: <step id> (owner: <who>), <step id> (NEXT: <actor and action>)`.
    List every open direct child exactly once, including blocked steps. An open plan with no open
-   children says `Plan <id>: 0 open steps:`. Omit Plan lines only when the work belongs to no plan.
+   children says `Plan <id>: 0 open steps:`. Omit Plan lines only when the work belongs to no plan (a parent task without the `plan` label is not one).
    An optional `Now: <activity>` precedes `This session:`; the status phrase stays last, inside
    `## Status`. These lines replace `Done covers:` and also apply to `Format: plain` replies.
    The stop gate checks plan state, open count and ids against Dibs at every stop; an unavailable

@@ -1185,10 +1185,10 @@ class PlanValidationTest(unittest.TestCase):
         both = own + '\nPlan 20: 1 open step: 21 (owner: Ana)'
         self.assertNotIn('decision', self.stop(both, records))
 
-    def test_open_parent_without_plan_label_still_requires_its_line(self):
+    def test_open_parent_without_plan_label_needs_no_line(self):
         records = dict(self.RECORDS)
-        records['20'] = {**records['20'], 'labels': []}
-        self.assertEqual(self.stop('This session: nothing left', records).get('decision'), 'block')
+        records['20'] = {**records['20'], 'labels': ['feature request']}
+        self.assertNotIn('decision', self.stop('This session: nothing left', records))
         self.assertNotIn('decision', self.stop(self.VALID, records))
 
     def test_malformed_dibs_records_warn_without_treating_them_as_empty(self):

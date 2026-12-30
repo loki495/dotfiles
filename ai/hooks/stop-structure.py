@@ -92,7 +92,7 @@ def inventory(body):
         problems.append('missing This session: inventory')
     else:
         value = items[0][len('This session:'):].strip()
-        if value != 'nothing left' and (not value or any(not re.fullmatch(r'.*\S.* \(owner: \S(?:.*\S)?\)', part.strip()) for part in value.split(';'))):
+        if value != 'nothing left' and (not value or any(not re.fullmatch(r'.*\S.* \(owner: [^()\s](?:[^()]|\([^()]*\))*\)', part.strip()) for part in value.split(';'))):
             problems.append('This session: needs nothing left or semicolon-separated leftovers each ending (owner: name)')
         items = items[1:]
     seen = set()

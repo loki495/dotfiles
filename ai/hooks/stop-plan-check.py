@@ -53,7 +53,7 @@ def check(data):
                 required.append(task)
             if item['parentId']:
                 parent = fetch(item['parentId'])
-                if parent and parent['state'] == 'OPEN':
+                if parent and parent['state'] == 'OPEN' and 'plan' in parent['labels']:
                     required.append(parent['id'])
             for id in required:
                 if not any(p['id'] == id for p in plans):

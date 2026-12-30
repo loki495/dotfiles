@@ -180,10 +180,14 @@ class NoAskExcuseTest(unittest.TestCase):
         self.assertEqual(out['problems'], [])
         self.assertEqual(out['plans'][0]['steps'], [6, 7])
 
+    def test_an_owner_may_hold_parentheses(self):
+        out = check('Format: plain (short)\nDone.\nThis session: docs (owner: Andres (push))\nSafe to archive this session.', raw=True)
+        self.assertEqual(out['problems'], [])
+
     def test_plain_prose_may_start_with_plan_or_now(self):
         for first in ('Plan file updated.', 'Now: the file is updated.'):
             with self.subTest(first=first):
-                out = check(f'Format: plain (short)\n{first}\nDone.\nThis session: nothing left\nSafe to archive this session.')
+                out = check(f'Format: plain (short)\n{first}\nDone.\nThis session: nothing left\nSafe to archive this session.', raw=True)
                 self.assertEqual(out['problems'], [])
 
     def test_a_turn_that_asked_and_an_untracked_session_are_not_checked(self):
@@ -417,7 +421,7 @@ class ClosingInventoryTest(unittest.TestCase):
 
     def test_invalid_inventories_and_plan_lines_block(self):
         for lines in ('', 'Now: x', 'This session: ', 'This session: tests',
-                      'This session: tests (owner: )', 'This session: tests (owner: Ana); docs',
+                      'This session: tests (owner: )', 'This session: docs (owner: 3141), push (urgent)', 'This session: tests (owner: Ana); docs',
                       'This session: nothing left\nThis session: nothing left',
                       'Now: \nThis session: nothing left',
                       'Now: x\nNow: y\nThis session: nothing left',
