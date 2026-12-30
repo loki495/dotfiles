@@ -20,7 +20,10 @@ BYPASS_MAX_LINES = 8
 SIDE_RE = re.compile(r'^\[(complete|work)\b')
 # A sentence that names the runtime and says that is why nothing was asked.
 RUNTIME_RE = re.compile(r'\b(headless(?:ly)?|non[- ]?interactive(?:ly)?|unattended)\b', re.I)
-NO_ASK_RE = re.compile(r"\b(can(?:no|['’])t|can not|could(?: not|n['’]t)|unable to|no way to|not able to|nobody to|no one to|did(?: not|n['’]t)|without|instead of)\b[^.!?]{0,40}\b(ask(?:ing)?|prompt(?:ing)?|question(?:s)?|confirm(?:ing)?|answer(?:s)?)\b", re.I)
+ASK = r'(?:ask(?:ing)?|prompt(?:ing)?|question(?:ing)?|confirm(?:ing)?)\b'
+NO_ASK_RE = re.compile(r"(?:^|\b(?:I|we)\b[^.!?]{0,40}?)\b(?:can(?:no|['’])t|can not|could(?: not|n['’]t)|(?:was |am )?(?:unable|not able) to|did(?: not|n['’]t))\s(?:[^.!?]{0,30}\s)?" + ASK
+                       + r"|\b(?:I|we)\b[^.!?]*\b(?:without|instead of) (?:asking|prompting|confirming)\b"
+                       + r"|\b(?:no way|nobody|no one) to (?:answer\b|" + ASK + r")", re.I)
 NO_ASK_PROBLEM = ('being headless or non-interactive is not a reason to skip asking: every session Sessioneer launches can ask '
                   'Andres with its question tool and block on the prompt, or hand the question to another session')
 QUESTION_RE = re.compile(r'\?[\s*_`)"]*$')
@@ -99,7 +102,7 @@ def inventory(body):
         if closed:
             plan = {'id': int(closed[1]), 'state': 'closed', 'count': 0, 'steps': []}
         elif opened:
-            count = int(opened[2]); entries = opened[4].split(', ') if opened[4] else []
+            count = int(opened[2]); entries = re.split(r', (?=[1-9]\d* \((?:owner|NEXT): )', opened[4]) if opened[4] else []
             matches = [re.fullmatch(r'([1-9]\d*) \((?:owner|NEXT): \S(?:.*\S)?\)', e) for e in entries]
             steps = [int(m[1]) for m in matches if m]
             if len(steps) != len(entries) or len(steps) != count or len(set(steps)) != len(steps) or opened[3] != ('step' if count == 1 else 'steps'):
@@ -128,7 +131,9 @@ def check_bypass(lines, asked_question):
         why.append(f'Format: plain allows at most {BYPASS_MAX_LINES} lines')
     if any(re.match(r'^## (Decisions for Andres|Blocked by)\s*$', t) for t, f in lines if not f):
         why.append('Format: plain cannot carry a decision or blocker section')
-    start = next((i for i, t in enumerate(body) if t.startswith(('Now:', 'This session:', 'Plan '))), len(body) - 1)
+    start = max((i for i, t in enumerate(body) if t.startswith('This session:')), default=len(body) - 1)
+    if start > 0 and body[start].startswith('This session:') and body[start - 1].startswith('Now:'):
+        start -= 1
     inv, status, plans = inventory(body[start:])
     why.extend(inv)
     if status and status.startswith('Waiting on Andres'):

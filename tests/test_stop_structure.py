@@ -152,7 +152,11 @@ class NoAskExcuseTest(unittest.TestCase):
     FINE = ('The headless browser test passes.', 'The headless launch did not start. I asked for the branch name.',
             'Headless sessions can ask Andres and block on a prompt.', "I couldn't ask the API for more rows.",
             '> This session is headless, so I could not ask.', 'The gate rejects "headless, so I could not ask" now.',
-            'The gate rejects `headless, cannot ask` now.')
+            'The gate rejects `headless, cannot ask` now.',
+            'The headless worker finished without asking any questions.',
+            'I fixed the installer so non-interactive runs no longer fail without a prompt.',
+            'The unattended job did not answer the health check.',
+            'The gate blocks a reply saying it could not ask because it is headless.')
 
     def reply(self, text):
         return f'## Result\n{text}\n\n## Status\n{SAFE}'
@@ -170,6 +174,17 @@ class NoAskExcuseTest(unittest.TestCase):
         for text in self.FINE:
             with self.subTest(text=text):
                 self.assertEqual(check(self.reply(text))['problems'], [])
+
+    def test_a_next_text_may_hold_a_comma(self):
+        out = check(f'## Result\nDone.\n\n## Status\nPlan 5: 2 open steps: 6 (NEXT: Andres reviews, then merges), 7 (owner: Ana)\nSafe to archive this session.')
+        self.assertEqual(out['problems'], [])
+        self.assertEqual(out['plans'][0]['steps'], [6, 7])
+
+    def test_plain_prose_may_start_with_plan_or_now(self):
+        for first in ('Plan file updated.', 'Now: the file is updated.'):
+            with self.subTest(first=first):
+                out = check(f'Format: plain (short)\n{first}\nDone.\nThis session: nothing left\nSafe to archive this session.')
+                self.assertEqual(out['problems'], [])
 
     def test_a_turn_that_asked_and_an_untracked_session_are_not_checked(self):
         self.assertEqual(check(self.reply(self.EXCUSES[0]), asked_question=True)['problems'], [])
